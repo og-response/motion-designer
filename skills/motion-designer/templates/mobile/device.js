@@ -10,7 +10,7 @@ function deviceMarkup(appHtml) {
       ${BUTTONS.map((_, i) => `<div class="abs" data-k="btn${i}" style="background:linear-gradient(90deg,#1E2320,#3A403B 50%,#1E2320)"></div>`).join("")}
       <div class="abs" data-k="devBody" style="background:linear-gradient(145deg,#4A504B 0%,#262B27 22%,#1A1E1B 50%,#2B302C 78%,#454B46 100%);box-shadow:inset 0 0 0 0.6px rgba(255,255,255,.22)">
         <div class="abs" data-k="devBezel" style="background:#070807"></div></div>
-      <div class="screen" data-k="screen">
+      <div class="screen" data-k="screen" data-ui>
         ${appHtml}
         <div class="screen" data-k="overlay" style="--sb:var(--ink)">
           <div class="abs t" style="left:52px;top:15px;width:60px;text-align:center;font-size:17px;font-weight:600;color:var(--sb)">9:41</div>

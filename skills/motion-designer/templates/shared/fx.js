@@ -71,7 +71,8 @@ function wipe(el, p, from = "left") {
 }
 
 function iris(el, p, x = "50%", y = "50%", radius = Math.hypot(FILM.W, FILM.H)) {
-  el.style.clipPath = `circle(${(clamp(p) * radius).toFixed(2)}px at ${x} ${y})`;
+  const at = (v) => (typeof v === "number" ? v.toFixed(2) + "px" : v);
+  el.style.clipPath = `circle(${(clamp(p) * radius).toFixed(2)}px at ${at(x)} ${at(y)})`;
 }
 
 function sweep(el, p, color = "rgba(255,255,255,.95)", width = 12) {
@@ -218,4 +219,67 @@ function sequence(t, shots) {
     const [kind, dur = 0.6, o = {}] = s.join;
     if (t >= s.t0 && t < s.t0 + dur) FX_JOIN[kind]($[shots[i - 1].k], $[s.k], prog(t, s.t0, dur, o.ease || E.inOut), o);
   });
+}
+
+// Footage inside a film. clipLayer goes in the markup; clip() shows the picture of that moment of the file.
+const PENDING = [];
+const clipLayer = (key, src, css = "") => `<video data-k="${key}" src="${src}" muted playsinline preload="auto" style="display:block;width:100%;height:100%;object-fit:cover;${css}"></video>`;
+function clip(el, t, { from = 0, rate = 1 } = {}) {
+  if (!el.duration) return;
+  const at = clamp(from + t * rate, 0, el.duration - 0.001);
+  if (Math.abs(el.currentTime - at) < 1e-4 && !el.seeking) return;
+  PENDING.push(new Promise((done) => {
+    el.addEventListener("seeked", done, { once: true });
+    el.currentTime = at;
+  }));
+}
+
+// Shots rendered as numbered frames, such as Blender's. cut is { fps, bpm, shots: [[name, beats, first frame], …] };
+// cutLayer goes in the markup, showCut() puts up the frame of that moment: from frames/, or from draft/ until it is rendered.
+const cutLayer = (key = "cut", css = "") => `<img data-k="${key}" class="full" decoding="sync" alt="" style="object-fit:cover;${css}">`;
+const cutBeats = (cut) => cut.shots.reduce((s, [, beats]) => s + beats, 0);
+function cutShots(cut) {
+  const frame = (beat) => Math.round(((beat * 60) / cut.bpm) * cut.fps);
+  let beat = 0;
+  return cut.shots.map(([name, beats, first = 0]) => { const s = { name, first, beat: beat + 1, at: frame(beat), n: frame(beat + beats) - frame(beat) }; beat += beats; return s; });
+}
+function showCut(el, t, cut, folder = "..") {
+  const f = clamp(Math.round(t * cut.fps), 0, FILM.frames - 1), s = cutShots(cut).findLast((x) => x.at <= f), name = `${s.name}_${String(s.first + f - s.at).padStart(4, "0")}.png`;
+  if (el.dataset.frame === name) return;
+  el.dataset.frame = name;
+  const load = (from) => { el.src = `${folder}/${from}/${name}`; return el.decode(); };
+  PENDING.push(load("frames").catch(() => load("draft")).catch(() => { el.dataset.frame = ""; throw new Error(`no frame ${name}: blender.mjs draft or render makes it`); }));
+}
+
+// Depth from flat pictures: planes at depth z (0 far, 1 at the subject, above 1 in front) seen by one camera.
+// camera is { x, y, s, r }: x and y in stage px at z = 1, s the push. Each plane is drawn `bleed` larger than the
+// stage so its edges never show; planes({...}) says so when a move would uncover one.
+const plane = (key, src, { bleed = 1.12, fit = "cover", at = "50% 50%", css = "" } = {}) =>
+  `<div class="abs" data-k="${key}" data-bleed="${bleed}" style="left:${(50 - 50 * bleed).toFixed(3)}%;top:${(50 - 50 * bleed).toFixed(3)}%;width:${(100 * bleed).toFixed(3)}%;height:${(100 * bleed).toFixed(3)}%;transform-origin:50% 50%;background:url(${src}) ${at} / ${fit} no-repeat;${css}"></div>`;
+function planes(depths, { x = 0, y = 0, s = 1, r = 0 } = {}) {
+  for (const [key, z] of Object.entries(depths)) {
+    const el = $[key], k = 1 + (s - 1) * z, need = Math.max(1 + (2 * Math.abs(x * z) - 1) / FILM.W, 1 + (2 * Math.abs(y * z) - 1) / FILM.H) / k;
+    if (z <= 1 && need > Number(el.dataset.bleed)) throw new Error(`plane ${key} would show its edge: give it a bleed of ${need.toFixed(2)} or move the camera less`);
+    moveCamera(el, { x: x * z, y: y * z, s: k, r: r * z });
+  }
+}
+
+// Dust, embers or spores in the air: what keeps a still picture alive. motesLayer goes in the markup over the picture.
+const motesLayer = (key = "motes", css = "") => `<canvas data-k="${key}" width="${FILM.W}" height="${FILM.H}" class="full" style="pointer-events:none;mix-blend-mode:screen;${css}"></canvas>`;
+function motes(el, t, { n = 90, color = "255,190,110", size = 3, rise = 26, sway = 40, wind = 0, alpha = 0.8, seed = 21, camera = {} } = {}) {
+  const g = el.getContext("2d"), W = FILM.W, H = FILM.H;
+  g.clearRect(0, 0, W, H);
+  for (let i = 0; i < n; i++) {
+    const z = 0.35 + 1.5 * hash(i, seed) ** 2, r = size * z * (0.5 + hash(i, seed + 1)), over = 60;
+    const wrap = (v, m) => ((v % m) + m) % m;
+    const x = wrap(hash(i, seed + 2) * W + wind * z * t + sway * z * noise(t * 0.35 + i * 7, seed + 3) + (camera.x || 0) * z, W + 2 * over) - over;
+    const y = wrap(hash(i, seed + 4) * H - rise * z * t + (camera.y || 0) * z, H + 2 * over) - over;
+    const a = alpha * (0.35 + 0.65 * (0.5 + 0.5 * noise(t * 1.3 + i * 3, seed + 5))) * (z > 1.2 ? 0.5 : 1), soft = r * (z > 1.2 ? 5 : 2.4);
+    const light = g.createRadialGradient(x, y, 0, x, y, soft);
+    light.addColorStop(0, `rgba(${color},${a.toFixed(3)})`);
+    light.addColorStop(0.25, `rgba(${color},${(a * 0.45).toFixed(3)})`);
+    light.addColorStop(1, `rgba(${color},0)`);
+    g.fillStyle = light;
+    g.fillRect(x - soft, y - soft, 2 * soft, 2 * soft);
+  }
 }

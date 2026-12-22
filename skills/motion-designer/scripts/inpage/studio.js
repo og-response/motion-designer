@@ -1,0 +1,211 @@
+// Runs inside the film's page. Takes frames of the stage, averages subframes in linear light, applies the film's
+// look, and encodes. render.mjs and check.mjs drive it over the DevTools protocol.
+window.STUDIO = (() => {
+  const stage = document.getElementById("stage");
+  const { W, H, FPS, frames } = window.FILM_INFO;
+  const DURATION = frames / FPS;
+  const clips = !!stage.querySelector("video");
+  let S = 1, O = 1, live = null, ctx = null, acc = null, out = null, octx = null, look = null, under = null, direct = false;
+  const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+  const b64 = (bytes) => {
+    let s = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+  // scale: how finely the stage is drawn; size: how large the picture that comes out is, against the stage.
+  async function mount({ scale = 1, size = 1, underUrl = null, shots = false } = {}) {
+    S = scale;
+    O = size;
+    live = canvas(W * S, H * S);
+    direct = !shots && typeof CanvasRenderingContext2D.prototype.drawElementImage === "function";
+    if (direct) {
+      live.setAttribute("layoutsubtree", "");
+      live.setAttribute("content", "drawable");
+      live.style.cssText = `display:block;width:${W}px;height:${H}px`;
+      stage.setAttribute("drawable", "");
+      stage.parentElement.append(live);
+      live.append(stage);
+    }
+    ctx = live.getContext("2d", { alpha: !!underUrl });
+    acc = canvas(W * S, H * S).getContext("2d", { colorType: "float16", colorSpace: "srgb-linear" });
+    out = canvas(Math.round(W * O), Math.round(H * O));
+    octx = out.getContext("2d", { alpha: false });
+    octx.imageSmoothingQuality = "high";
+    if (typeof lookPass === "function" && typeof post === "function") look = lookPass(out.width, out.height);
+    if (underUrl) {
+      const url = URL.createObjectURL(await (await fetch(underUrl)).blob());
+      under = Object.assign(document.createElement("video"), { src: url, muted: true, preload: "auto" });
+      await new Promise((r, x) => { under.onloadeddata = r; under.onerror = () => x(new Error(`Chrome cannot decode ${underUrl}`)); });
+    }
+    if (direct) {
+      try { await seek(0); await paint(); } catch (e) { direct = false; live.after(stage); live.remove(); }
+    }
+    return { direct, look: !!look, under: under && under.duration };
+  }
+
+  const paint = () => new Promise((resolve, reject) => {
+    live.onpaint = () => {
+      live.onpaint = null;
+      try { ctx.reset(); ctx.drawElementImage(stage, 0, 0); resolve(); } catch (e) { reject(e); }
+    };
+    live.requestPaint();
+  });
+  // Without drawElementImage the driver sends each picture in as a PNG.
+  async function grab(t, png) {
+    if (direct) { await seek(t); if (clips) await paint(); return paint(); }
+    const bmp = await createImageBitmap(new Blob([bytes(png)], { type: "image/png" }));
+    ctx.reset();
+    ctx.drawImage(bmp, 0, 0, live.width, live.height);
+    bmp.close();
+  }
+  const times = (t, blur) => (blur <= 1 ? [t] : Array.from({ length: blur }, (_, k) =>
+    Math.min(DURATION, Math.max(0, t + ((k + 0.5) / blur - 0.5) * (0.5 / FPS)))));
+
+  async function footage(t) {
+    const at = Math.min(under.duration - 1e-3, t + 0.5 / FPS);
+    if (Math.abs(under.currentTime - at) < 1e-4) return;
+    const done = new Promise((r) => under.addEventListener("seeked", r, { once: true }));
+    under.currentTime = at;
+    await done;
+  }
+  const cover = (c, w, h, iw, ih) => {
+    const k = Math.max(w / iw, h / ih);
+    c.drawImage(under, (w - iw * k) / 2, (h - ih * k) / 2, iw * k, ih * k);
+  };
+
+  // Draws the finished frame at t and returns the canvas that holds it.
+  async function frame(t, { blur = 1, pngs = null, underFrom = 0 } = {}) {
+    const ts = times(t, blur);
+    let source = live;
+    if (blur > 1) {
+      const average = async (list, seen) => {
+        acc.reset();
+        acc.globalCompositeOperation = "lighter";
+        acc.globalAlpha = 1 / list.length;
+        for (const i of list) { await grab(ts[i], pngs && pngs[i]); acc.drawImage(live, 0, 0); if (seen) seen(i); }
+      };
+      const last = blur - 1, all = ts.map((_, i) => i), looks = [];
+      await average(all, (i) => { if (i === 0 || i === last) looks[i] = small(live); });
+      // A shutter never spans a cut: when one step holds the whole change, keep the side the frame belongs to.
+      const change = apart(looks[0], looks[last]);
+      if (change > 6) {
+        await average(all, (i) => { looks[i] = small(live); });
+        const steps = all.slice(1).map((i) => apart(looks[i - 1], looks[i])), most = Math.max(...steps), cut = steps.indexOf(most) + 1;
+        if (most > 0.6 * change && most > 4 * (steps.reduce((x, y) => x + y) - most) / Math.max(1, steps.length - 1)) await average(all.filter((i) => (i >= cut) === (cut <= blur / 2)));
+      }
+      source = acc.canvas;
+    } else await grab(t, pngs && pngs[0]);
+    octx.globalCompositeOperation = "source-over";
+    octx.clearRect(0, 0, out.width, out.height);
+    if (under) { await footage(underFrom + t); cover(octx, out.width, out.height, under.videoWidth, under.videoHeight); }
+    octx.drawImage(source, 0, 0, out.width, out.height);
+    return look ? look.draw(out, t, post(t % DURATION)) : out;
+  }
+
+  // Encoder: step() encodes the next frames and hands back what is ready.
+  let enc = null;
+  async function open({ codec, quality, bitrate, cap, first, last, key = 2 }) {
+    const base = { codec, width: out.width, height: out.height, framerate: FPS, latencyMode: "quality", ...(codec.startsWith("avc") ? { avc: { format: "avc" } } : { hevc: { format: "hevc" } }) };
+    const options = [
+      { ...base, bitrateMode: "quantizer", hardwareAcceleration: "prefer-hardware" },
+      { ...base, bitrateMode: "variable", bitrate, hardwareAcceleration: "prefer-hardware" },
+      { ...base, bitrateMode: "variable", bitrate },
+    ];
+    let config = null;
+    for (const o of options) if (!config && (await VideoEncoder.isConfigSupported(o).catch(() => ({}))).supported) config = o;
+    if (!config) throw new Error(`this Chrome cannot encode ${codec} at ${out.width}x${out.height}`);
+    enc = { config, quality, q: quality, cap: cap / FPS / 8, spent: [], sizes: 0, i: first, first, last, key: Math.round(key * FPS), ready: [], description: null, error: null };
+    enc.coder = new VideoEncoder({
+      output: (c, meta) => {
+        if (meta?.decoderConfig?.description && !enc.description) enc.description = b64(new Uint8Array(meta.decoderConfig.description.slice?.(0) ?? meta.decoderConfig.description.buffer));
+        const data = new Uint8Array(c.byteLength);
+        c.copyTo(data);
+        enc.spent.push(c.byteLength);
+        if (enc.spent.length > FPS) enc.spent.shift();
+        enc.ready.push({ data: b64(data), key: c.type === "key", frame: Math.round((c.timestamp * FPS) / 1e6) });
+      },
+      error: (e) => { enc.error = String(e); },
+    });
+    enc.coder.configure(config);
+    return { mode: config.bitrateMode, hardware: config.hardwareAcceleration === "prefer-hardware", width: out.width, height: out.height };
+  }
+  async function encode(source, i) {
+    const n = i - enc.first;
+    const f = new VideoFrame(source, { timestamp: Math.round((n * 1e6) / FPS), duration: Math.round(1e6 / FPS) });
+    // Constant quality, up to a ceiling: grain and dust would otherwise cost ten times what a viewer can see.
+    if (enc.spent.length > 3) {
+      const over = Math.log2(enc.spent.reduce((s, x) => s + x) / enc.spent.length / enc.cap);
+      enc.q = Math.min(40, Math.max(enc.quality, enc.q + (over > 0 ? Math.min(1, over * 1.5) : Math.max(-0.12, over * 0.3))));
+    }
+    const q = enc.config.bitrateMode === "quantizer" ? { [enc.config.codec.startsWith("avc") ? "avc" : "hevc"]: { quantizer: Math.round(enc.q) } } : {};
+    enc.coder.encode(f, { keyFrame: n % enc.key === 0, ...q });
+    f.close();
+    while (enc.coder.encodeQueueSize > 6) await new Promise((r) => enc.coder.addEventListener("dequeue", r, { once: true }));
+    if (enc.error) throw new Error(enc.error);
+  }
+  async function step(count, options) {
+    for (let k = 0; k < count && enc.i < enc.last; k++, enc.i++) await encode(await frame(enc.i / FPS, options), enc.i);
+    if (enc.i >= enc.last) await enc.coder.flush();
+    const samples = enc.ready.splice(0);
+    return { samples, description: enc.description, at: enc.i, done: enc.i >= enc.last };
+  }
+
+  const png = (c, type = "image/png", q) => new Promise((r) => c.toBlob(async (b) => r(b64(new Uint8Array(await b.arrayBuffer()))), type, q));
+  const still = async (t, options = {}) => png(await frame(t, options), options.type, options.q);
+
+  // A contact sheet in one picture. `fresh` leaves out tiles that look like the one before.
+  let sheet = null;
+  const small = (c, w = 64) => {
+    const h = Math.round((w * H) / W), k = canvas(w, h).getContext("2d", { willReadFrequently: true });
+    k.drawImage(c, 0, 0, w, h);
+    return k.getImageData(0, 0, w, h).data;
+  };
+  const apart = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return s / (a.length * 0.75); };
+  function newSheet() { sheet = { tiles: [], last: null, skipped: 0 }; }
+  async function tile(t, { width, fresh = 0, ...options }) {
+    const c = await frame(t, options), now = small(c);
+    if (fresh && sheet.last && apart(now, sheet.last) < fresh) { sheet.skipped++; return false; }
+    sheet.last = now;
+    const k = canvas(width, Math.round((width * H) / W)), g = k.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(c, 0, 0, k.width, k.height);
+    sheet.tiles.push({ t, k });
+    return true;
+  }
+  async function pages({ width, page = 1568, bpm = 0 }) {
+    const th = Math.round((width * H) / W), cols = Math.max(1, Math.floor(page / (width + 6))), rows = Math.max(1, Math.floor(page / (th + 22)));
+    const made = [];
+    for (let i = 0; i < sheet.tiles.length; i += cols * rows) {
+      const part = sheet.tiles.slice(i, i + cols * rows), n = Math.ceil(part.length / cols);
+      const c = canvas(Math.min(cols, part.length) * (width + 6), n * (th + 22)), g = c.getContext("2d");
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = "#111";
+      g.font = "600 14px system-ui";
+      part.forEach(({ t, k }, j) => {
+        const x = (j % cols) * (width + 6), y = Math.floor(j / cols) * (th + 22);
+        g.drawImage(k, x, y + 20);
+        g.fillText(`${t.toFixed(2)}s${bpm ? `  beat ${Math.floor((t * bpm) / 60 + 1e-6) + 1}` : ""}`, x + 3, y + 15);
+      });
+      made.push({ png: await png(c), tokens: Math.ceil(c.width / 28) * Math.ceil(c.height / 28) });
+    }
+    return { pages: made, tiles: sheet.tiles.length, skipped: sheet.skipped };
+  }
+
+  // Compares a frame of the film with the same frame of a rendered file.
+  async function against(url, seconds, options) {
+    const v = Object.assign(document.createElement("video"), { src: URL.createObjectURL(await (await fetch(url)).blob()), muted: true, preload: "auto" });
+    await new Promise((r, x) => { v.onloadeddata = r; v.onerror = () => x(new Error(`Chrome cannot play ${url}`)); });
+    const read = (src) => { const k = canvas(W, H).getContext("2d"); k.drawImage(src, 0, 0, W, H); return k.getImageData(0, 0, W, H).data; };
+    const at = async (t) => { const p = new Promise((r) => v.addEventListener("seeked", r, { once: true })); v.currentTime = t; await p; return read(v); };
+    const db = (a, b) => { let e = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; e += d * d; } return e ? 10 * Math.log10((65025 * a.length) / e) : 99; };
+    const psnr = [];
+    for (const t of seconds) { const film = read(await frame(t, options)); psnr.push(db(film, await at(t + 0.5 / FPS))); }
+    const first = await at(0.5 / FPS), last = await at(v.duration - 0.5 / FPS);
+    return { psnr, loop: db(first, last), width: v.videoWidth, height: v.videoHeight, duration: v.duration };
+  }
+
+  return { mount, frame, open, step, still, newSheet, tile, pages, against, small, apart, times, b64, bytes, canvas, png, get direct() { return direct; }, get live() { return live; } };
+})();

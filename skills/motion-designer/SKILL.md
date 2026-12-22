@@ -1,109 +1,73 @@
 ---
 name: motion-designer
-description: Make short videos from code: launch films of apps (the real UI in an iPhone or a laptop window, or a story in panels), and any other short video: titles and stings, kinetic type, explainers, data videos, music videos, photo montages, and lower thirds or captions over footage, with a library of effects and transitions. Cut on the beat to an original track made for it or the user's, with an optional local voiceover (Chatterbox or Kokoro), checked frame by frame and rendered to MP4, a muted loop, a poster and one self-contained HTML. Also makes or cuts a track to the bar, writes and mixes a voiceover, and installs the tools it needs after asking. Use when the user wants a launch video, promo, teaser or product film of an app, or any short motion video, title, explainer, animated chart or captioned clip, wants to change such a video's story, style, pacing, music or voiceover, wants a track made or cut to a video, or asks what the tool needs to run.
-argument-hint: "[app project dir] [mobile | desktop] [square | vertical | landscape] [length, e.g. 45s]"
+description: "Makes short videos from code and finishes them alone: launch films and teasers of apps and games (the real UI in an iPhone or a laptop window, or a story in panels), trailers, action films modelled and animated in 3D with Blender, titles and stings, kinetic type, explainers, data videos, music videos, photo montages, captions and graphics over footage, and covers or thumbnails. Generates the pictures it needs (Codex, Gemini, or ChatGPT in the browser), writes the music and sounds, adds a local voiceover, checks every frame in code and renders to MP4 with only Chrome, Node and Python (Blender for 3D). Use when the user wants a video, promo, trailer, teaser, motion graphics, a 3D or Blender film or animation, animated title or chart, a captioned clip, a YouTube thumbnail or video cover, wants such a video's story, look, pacing, music or voice changed, wants music made or cut to a video, or asks what the tool needs to run."
+argument-hint: "[project dir or topic] [square | vertical | landscape] [length, e.g. 30s]"
 ---
 
 # motion-designer: films from code
 
-You direct and build short videos: most often a film of an app in use, and any other short motion video on the same engine ([types](reference/types.md#beyond-app-films)). The app's own interface, rebuilt from its code and screenshots or captured from its web frontend, lives inside a device that one camera films, and every move lands on the music's beat. The film is a page whose every frame is a pure function of time, `seek(t)`, so it renders frame-exactly, loops without a seam, and can be checked frame by frame.
+You direct and make short videos. A film is a page whose every frame is a function of time, `seek(t)`: it renders frame-exactly, sits on the music's beat, and is checked by a program before anyone looks at it. Aim for work a studio would sign: one idea, one world, big pictures, few words, sound that carries it.
 
-- **Blank**: full-frame shots on a canvas of any size, for titles, kinetic type, explainers, data, music videos and montages (`templates/blank`). **Overlay**: a clear background drawn over the user's footage, for lower thirds, captions and callouts (`templates/overlay`). Both lean on [effects](reference/effects.md).
-- **Mobile**: an iPhone (`templates/mobile`). **Desktop**: the app's window on a laptop display with menu bar, dock, pointer and a lid that closes (`templates/desktop`); web apps in the same window with `browserBar(url)`. **Story**: a hook, the product's arrival, features as panels, the brand's character, and an end card (`templates/story`, [types](reference/types.md)).
-- `SKILL_DIR` in every command is `${CLAUDE_SKILL_DIR}`, the folder holding this file, with `scripts/`, `templates/` and `reference/`. Write it out as that absolute path in each command.
-- Any agent can run this skill. Where a step says **Plan**, **Ask**, **Look**, **Delegate**, **Background** or **Send**, [harness](reference/harness.md) maps it to your tools (Claude Code, Codex, others).
+`SKILL_DIR` is `${CLAUDE_SKILL_DIR}`, the folder of this file. Write it out in every command. Agents other than Claude Code: [harness](reference/harness.md).
 
-## 1. Start from the project's state
+**Install nothing without a clear yes in chat.** The core needs only Chrome, Node 22+ and Python 3; `bash SKILL_DIR/scripts/doctor.sh` shows what is here. Never spend paid credits or buy anything.
 
-Take the first row that matches and do only what it says; the rows below it do not apply.
+## 1. Start from what exists
 
 | State | Do |
 |---|---|
-| A question about the skill, or what it needs to run | Answer it. For setup, run `bash SKILL_DIR/scripts/doctor.sh` and follow [setup](reference/setup.md). |
-| Music only: make a track, or cut one to a film | [music](reference/music.md), nothing else. |
-| Voiceover only, over a film that exists | [voiceover](reference/voiceover.md), nothing else. |
-| A film folder exists and the user names a change | Make that change. Read only the reference for it (§ 5), find the code with `grep -n`, then run the checks and review only the changed stretch. No new brief. |
-| A film folder exists and the user says go on | Read `brief.md` (its `## Status` says where it stopped) and the beat map in `README.md`, then continue from that step. |
-| A new video that is not about an app | As a new film, with the brief built around what the video says, `blank` or `overlay` as the template, and [effects](reference/effects.md) read at step 3. |
-| A new film | `bash SKILL_DIR/scripts/doctor.sh`; if something is missing, follow [setup](reference/setup.md) (say what and why, install only after a yes). Then § 2 from step 0. |
+| A question, or something is missing | answer it; [setup](reference/setup.md) |
+| Music, a cut or sounds only | [music](reference/music.md), nothing else |
+| A voiceover only | [voiceover](reference/voiceover.md), nothing else |
+| A picture, cover or thumbnail only | [pictures](reference/pictures.md), nothing else |
+| A film folder and a named change | find the place with `grep -n`, change it, run the check, look at that stretch only |
+| A film folder and "go on" | `brief.md` ends with `## Status`: continue there |
+| A new video in which things move through space (a race, a chase, a machine, a crowd), or the user says 3D or Blender | § 2 with [blender](reference/blender.md) for steps 2, 3 and 5 |
+| Any other new video | § 2 |
 
-## 2. Workflow
+## 2. Make the film
 
-Stop for the user's go-ahead after step 0 and again after step 2 unless they asked you to go straight through; after that, work without asking except where [rights](reference/rights.md) says to. At the end of every step, rewrite the `## Status` section at the bottom of `brief.md`: the step reached, what is done, what is next, what is open. With it and the files on disk, a fresh session continues where this one stopped.
+Plan mode or a short brief first ([brief](reference/brief.md)) unless the user asked you to go ahead; after a yes, work to the end without asking except where [rights](reference/rights.md) says to. Keep `## Status` in `brief.md` current.
 
-0. **Brief, as a plan** (**Plan**: in Claude Code `EnterPlanMode`, then `ExitPlanMode` with the brief; unless the user asked to go straight to building or gave you a complete brief). Find the product's name, read what it does and which flows are worth filming, write a brief for this product alone ([brief](reference/brief.md)), with the film's type ([types](reference/types.md)).
-1. **Materials.** Find what you can: the app's code (screens, tokens, fonts, icons, copy), a Simulator or desktop build, brand assets, screenshots or recordings. Ask only for what you can't find: the music (the user's track; without one, make an original with [music](reference/music.md#make-one) or, with their go-ahead, search [music sources](reference/music-sources.md)), format and length, features that must appear, claims to avoid. Confirm every feature you plan to show exists and works that way: read its code and try it.
-2. **Concept.** Offer two or three [styles](reference/styles.md) that suit the app. Write the story in beats (one visual change per beat, a hold after each result, the biggest reveal on the drop), a beat-map table (beat, time, what happens), the screens and assets needed, and four stills from the template in the chosen style: the opening, the key product moment, the drop, the final frame. List your assumptions. A social cut (15 to 25 s) shows the app's strongest action in the first two seconds. For an App Store app preview, explain guideline 2.3.4 first ([rights](reference/rights.md)).
-3. **Build.**
-   - `bash SKILL_DIR/scripts/new_film.sh <film-dir> mobile|desktop|story|blank|overlay`; open `src/index.html` in Chrome to preview and scrub.
-   - Set the clock on the first line of `scenes.js`: `film({ BPM, BEATS, holds })`.
-   - Pack the app's look: `swift SKILL_DIR/scripts/symbols.swift <film-dir>/assets/sym plus@semibold …` for SF Symbols, then `python3 SKILL_DIR/scripts/assets.py <film-dir>/src/assets.js --font "Family=font.ttf" --img icon=AppIcon.png --sym <film-dir>/assets/sym`. The app's family goes first in `film.css`, the style's tokens in its `:root`.
-   - Rebuild each screen in `scenes.js` from the real app, in app or window points; write every time as a story beat `B(n)`. For web-tech desktop apps, capture the real UI instead ([capture](reference/capture.md)). Read [motion](reference/motion.md) and [phone](reference/phone.md) or [desktop](reference/desktop.md) first.
-4. **Sound** ([music](reference/music.md)): follow the sound brief. Make the track if there is none, listen with `beats.py`, pick bars so its lifts and breaks land on the film's, cut it to `<film-dir>/audio/edit.m4a`, put its `BPM` and `BEATS` in `film({...})`. In a story, feature cards or type-led film, give the actions their sounds (`cues()`, `sfx.py`).
-5. **QA loop** ([qa](reference/qa.md)):
-   - `node SKILL_DIR/scripts/check.mjs <film-dir>/src/index.html`: no clocks, timers, randomness or CSS animation, no page errors, the loop closes, frames identical in any seek order.
-   - **Delegate** the looking to [reviewers](reference/reviewer.md), one per stretch of about 12 s and per kind (overview, transitions, text), plus one at phone size for the whole film, all at once. Each scores its stretch from 1 to 10. Fix what they report, then send them back to what changed. Repeat until every report reads `clean` with every score at 8 or more.
-6. **Render** (**Background**, about 0.4 s a frame): `node SKILL_DIR/scripts/render.mjs video <page> <film-dir>/out/<name>.mp4 --audio <film-dir>/audio/edit.m4a --scale 2` (add `--blur 8` for motion blur when the film has fast moves; it renders 8 times slower), then the loop, poster and any smaller copy ([qa](reference/qa.md#deliverables-to-render)). `node SKILL_DIR/scripts/render.mjs verify <page> <film-dir>/out/<name>.mp4` checks frames, size, duration and a frame against a still.
-7. **Voiceover**, if asked ([voiceover](reference/voiceover.md)): let the user pick the voice engine, then mux the mix over the rendered picture.
-8. **Single file.** `python3 SKILL_DIR/scripts/build_single.py <film-dir>/src/index.html <film-dir>/dist/<name>.html`, then `check.mjs <page> --dist <film-dir>/dist/<name>.html` proves it shows the same pixels.
-9. **Report** in the user's language: the film beat by beat, what you checked and how, the files and the post text, and what is still open (music licence, logos, voices, unverified claims). **Send** the video.
+1. **Know the subject.** Read the product's own words, screens, colours and art; confirm that each thing you will claim is true. Ask only for what you cannot find or decide.
+2. **Direct it.** One sentence for the idea, one for the world it lives in ([styles](reference/styles.md)), a shot list on beats ([types](reference/types.md)): for every shot its picture, its one move, its words, how it leaves. Say it in numbers: size, seconds, pixels.
+3. **Get the pictures.** Real screens and brand art first; then make what is missing with `image.mjs` ([pictures](reference/pictures.md)). Start this in the background, it is the slowest step.
+4. **Make the sound.** `score.mjs` writes original music for the shot list in seconds ([music](reference/music.md)). Do it before the scenes: its beats are the film's clock.
+5. **Build.** `bash SKILL_DIR/scripts/new_film.sh <film-dir> blank|mobile|desktop|story|blender|overlay|cover`, then write `src/scenes.js`: `film({ W, H, BPM, BEATS })`, `build(stage)`, `apply(t)`, and `post(t)` for the finish. Read [motion](reference/motion.md) and [effects](reference/effects.md) once; for an app also [phone](reference/phone.md) or [desktop](reference/desktop.md), or [capture](reference/capture.md) for a web UI. Pack files with `assets.py`.
+6. **Check in code**: `node SKILL_DIR/scripts/check.mjs <film-dir>/src/index.html --copy`. It draws every frame and reports cut-off, tiny, overlapping, low-contrast or too brief text, flashes, gaps, freezes and cuts off the beat, and lists all the words. Fix until it passes; mark what is on purpose with `data-ok`.
+7. **Look once, properly** ([qa](reference/qa.md)): one small sheet of the whole film (tiles 384 px wide, 256 when vertical), the frames that carry it, one sheet across each complex cut. Fix what a viewer would notice; look again only at what changed. Stop there.
+8. **Render and prove it**: `node SKILL_DIR/scripts/render.mjs video <page> <film-dir>/out/<name>.mp4 --audio <film-dir>/audio/mix.wav --final` (`edit.wav` when the film has no action sounds), then `render.mjs verify <page> <mp4> --final`.
+9. **Cover**, when it will be posted: `render.mjs cover` ([pictures](reference/pictures.md#covers)).
+10. **Report** in the user's language: the film shot by shot, what was checked, the files, what is still open (rights, claims, voices). Send the video.
 
-## 3. Deliverables
+Deliver in one folder (default `docs/launch-film/`, or an ignored folder): `brief.md`, `src/`, `audio/`, `art/`, `out/<name>.mp4`, and on request a muted loop, a poster, other sizes, captions, or `dist/<name>.html` from `build_single.py`.
 
-In a film folder in the project (default `docs/launch-film/`, or `tmp/launch-film/` when it must stay out of git):
+## 3. What makes it good
 
-| Path | What |
-|---|---|
-| `brief.md` | the approved brief, with `## Status` at the bottom |
-| `src/` | the film: `index.html`, `film.css`, `core.js`, `device.js`, `scenes.js`, `main.js`, `assets.js` |
-| `out/<name>.mp4` | the render with music (`out/` stays out of git) |
-| `out/<name>-loop.mp4`, `out/<name>-poster.png` | a muted loop for autoplay, and the hero frame |
-| `out/<name>-voiceover.mp4` | if asked: the same picture with the voiceover mix, plus `.srt` captions |
-| `dist/<name>.html` | one self-contained file (fonts, images, music inlined) |
-| `out/<name>-post.txt` | two or three sentences to post with the film: what the app does and for whom, in its own words, with the link |
-| `README.md` | the beat map with times, the style, how to preview, check, render and rebuild, sources and rights |
+- **The first two seconds** show the strongest picture or raise a question. No logo first, no slow fade in.
+- **One hero a shot**, at least 40 % of the frame, and one move that belongs to it. Everything else holds still or drifts.
+- **Words are big and few**: headlines at least 7 % of the frame's height (12–30 % is normal), at most six words, never over a face, on screen half a second plus 0.3 s a word.
+- **Depth**: far, middle and near planes move at different speeds, or the picture has weather in it (dust, light, water).
+- **Cuts have a cause**: a shape, a move or a sound carries the eye across. Most are hard cuts on the beat; one or two are spectacular.
+- **Shot lengths vary**, and the film gets denser until one moment of silence before the biggest picture.
+- **It moves.** When the user asks for a film of an event, action or "like in the cinema", stills with a zoom are the wrong answer, however good the stills: the subject itself has to act.
+- **It ends**: the name, what it is, where to get it, in one composed frame held two seconds.
 
-## 4. Keep the context small
+Never, unless the brand already does it: small things floating in a dark void, purple gradients, glow and particles as decoration, cream paper with a serif, everything fading up from below, three equal cards in a row, an italic serif accent word, headlines typed letter by letter, a kicker above every headline, "02 / 05" counters, a logo with a button and an address as the end card.
 
-A session pays for everything in its context again on every turn, so what stays in it matters more than what is read once.
+## 4. Rules
 
-- **Pictures go to reviewers.** Look at images yourself only for the four concept stills, frame 0 and the poster.
-- **Read code by place.** `grep -n` for the scene or function, then read that range. Read a file whole once at most; don't read back a file you just wrote, the templates (the copy in `src/` is the same) or the scripts (run one without arguments for its usage).
-- **Read a reference when its step starts**, once, and only the ones the step names.
-- **Keep output short.** The scripts print summaries; give any `ffmpeg` you run `-v error` and `ffprobe` `-v error`; send long logs to a file and read its tail.
-- **Fewer turns.** Make independent calls together. Run renders in the **Background** and check the file once, instead of polling.
-- **Restart at the seams.** After the brief is approved and after the film passes QA, everything needed is on disk. If the session is long by then, tell the user they can start a fresh one there with "continue the launch film".
+- **Deterministic.** Every property comes from `t`: easings, closed-form springs, `track()`, `hash()`, `noise()`. No CSS transitions or animations, timers, `Math.random`, `Date`, or state kept between frames.
+- **Local.** No libraries, fonts or files from the network inside the film; everything is packed in `assets.js`.
+- **True.** Only features that exist, working as they do; no invented numbers, quotes, ratings or endorsements; invented people and data in every screen.
+- **Safe.** Never overwrite the user's files; derived files go in the film folder.
+- **App films**: the device stays recognisable from the moment its screen opens, one action per beat, each result held 1–2 s, no effects on the interface itself.
 
-## 5. Hard rules
+## 5. Spend little
 
-Every video:
+Quality comes from the shot list and the pictures, not from rereading. What enters the context is paid for on every later turn.
 
-- **Deterministic.** Every property is computed from `t` with easings, closed-form springs and `track()`. No CSS transitions or animations, timers, `Math.random`, `Date`, or state carried between frames. Spinners, waveforms, carets and typing are functions of `t`.
-- **Readable on a phone.** Each result holds 1 to 2 s before the next action. Text that matters is at least about 20 px on the stage: move the camera in rather than shrinking the film. No truncated labels, text cut by a mask or the frame edge, text crossed by motion, one-frame flashes, or layers popping.
-- **Local only.** No external libraries, fonts, images or CDNs in the film unless the user agrees; everything is packed into `assets.js` and inlined in the single file.
-- **Never overwrite the user's source assets, footage or app code**; derived files go in the film folder.
-
-An app film also:
-
-- **The device is always there.** Mobile: once the screen opens, the app lives inside the iPhone; close-ups crop top and bottom but keep its sides, island or status bar. Desktop: the app is in its window, with the traffic lights or caption buttons in frame, first on the canvas, then on the desktop, then on the laptop. Never app UI full-bleed.
-- **Real features, fictional data.** Only what the app does, the way it does it; opt-in features shown being used, not as defaults; nothing implied about on-device processing that isn't true. Every name, amount, file and person is invented.
-- **Motion from the app itself.** Transitions come from shapes and actions: a row opens into the window, a button grows into a sheet, a card lifts into a preview, the palette closes into what it opened. No crossfades between scenes, blur-ins, brightness reveals, glass or glow, 3D flips, particles, random pointer paths, stock imagery.
-What viewers asked for: to see it is a phone or a desktop app at every moment; slow enough to follow, one action per beat with a hold after each result; nothing that looks broken ("Savi" or "Uncategori…" gets reframed until it fits, badges sized from DOM-measured text); a voice clearly on top of the music, with the music still present between lines.
-
-## 6. References: read when
-
-| Read | When |
-|---|---|
-| [brief](reference/brief.md) ([example](reference/brief-example.md)) | step 0 |
-| [types](reference/types.md) | step 0, choosing the film's shape |
-| [styles](reference/styles.md) | step 2, or a change of look |
-| [motion](reference/motion.md) | step 3, or a change to timing, transitions or the camera |
-| [effects](reference/effects.md) | step 3 of any video that is not an app film, or when a look or a transition is asked for by name |
-| [phone](reference/phone.md) / [desktop](reference/desktop.md) | step 3 for that device, or a change to it |
-| [capture](reference/capture.md) | a Tauri, Electron or web app whose real UI can be filmed |
-| [music](reference/music.md), [music sources](reference/music-sources.md) | step 4, or any music request |
-| [qa](reference/qa.md), [reviewer](reference/reviewer.md) | step 5 and after every fix |
-| [voiceover](reference/voiceover.md) | step 7, or any voice request |
-| [rights](reference/rights.md) | claims, data, music, brands, voices, App Store previews |
-| [setup](reference/setup.md) | something is missing, or the user asks what it needs |
-| [harness](reference/harness.md) | the first time a step names an action you don't know how to take |
+- Let code look first: `check.mjs` costs a few lines, a sheet of 24 frames 1,700 to 2,800 tokens, a full-size frame 2,700. Look at sheets, at full size only where one is unclear.
+- Read a reference when its step starts, once. Don't read templates or scripts: a script run without arguments prints its usage.
+- Send independent commands together, slow ones in the background; don't poll.
+- Don't hand a film out in pieces to helpers: one context makes a more coherent film for less. A second pair of eyes is worth it for a film over a minute ([qa](reference/qa.md#a-second-pair-of-eyes)).

@@ -1,4 +1,4 @@
-film({ W: 1920, H: 1080, BPM: 120, BEATS: 16 });
+film({ W: 1920, H: 1080, BPM: 120, BEATS: 16, overlay: true });
 
 const LOWER = { name: "Alex Rivera", role: "Founder, Example Co." };
 const WORDS = [["Graphics", 1.2], ["drawn", 1.55], ["over", 1.85], ["your", 2.05], ["footage,", 2.3], ["frame", 3.0], ["by", 3.3], ["frame.", 3.5]];

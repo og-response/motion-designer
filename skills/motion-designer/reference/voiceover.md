@@ -13,7 +13,7 @@ Unless the user has already picked one, ask, because it decides the install and 
 | Install | about 4 GB (8 GB once a voice uses the Turbo sample) | about 0.6 GB |
 | Speed | slow: three takes a line, the best one kept | fast: one take, a second or two a line |
 
-Suggest Chatterbox for a brand narrator that should sound human and stay the same across films, Kokoro for a quick turnaround, a small machine or one of its other languages. Either way, draft the timing with `say` first. The choice is the script's `"backend"`.
+Neither is installed without a yes. Suggest Kokoro first: it is small, quick and may be used commercially; Chatterbox for a brand narrator that should sound human and stay the same across films. Always draft the timing with `say`, which is on every Mac. The choice is the script's `"backend"`. For Russian and other languages Kokoro lacks, `say -v '?'` lists the Mac's own voices, for drafts and private use only.
 
 ## 1. Write the lines
 
@@ -77,10 +77,10 @@ Aim for 16–20 dB while speaking and −5 to −9 dB between lines. Too much mu
 No re-render. Mux the mix over the rendered video:
 
 ```bash
-ffmpeg -y -i out/film.mp4 -i audio/voiceover-mix.m4a -map 0:v -map 1:a -c copy out/film-voiceover.mp4
+node $SKILL_DIR/scripts/render.mjs mux out/film.mp4 audio/voiceover-mix.m4a out/film-voiceover.mp4
 ```
 
-Check with `ffprobe` that the video and audio durations match `frames / fps`.
+`render.mjs probe out/film-voiceover.mp4` shows the length of picture and sound.
 
 ## Rules
 

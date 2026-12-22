@@ -1,0 +1,25 @@
+/* The type that lies over the shots. A look is one world: replace these with the subject's own (reference/styles.md). */
+:root {
+  --bg: #0B0A08;
+  --ink: #FFF3DC;
+  --sans: "Avenir Next Condensed", "Futura", "Arial Narrow", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+
+#stage { position: relative; overflow: hidden; background: var(--bg); contain: strict; }
+
+.full { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.abs { position: absolute; }
+.row { display: flex; align-items: center; }
+.center { display: flex; align-items: center; justify-content: center; }
+.mask { overflow: hidden; }
+.t { display: inline-block; white-space: nowrap; line-height: 1.12; vertical-align: top; font-weight: 800; letter-spacing: -0.01em; }

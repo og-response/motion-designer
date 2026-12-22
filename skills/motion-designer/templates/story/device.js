@@ -1,12 +1,19 @@
 const KIT = {};
 
-function headline(key, text, { size = 88, weight = 700, lh = 1.14, color = "var(--ink)", accent = "var(--accent)" } = {}) {
+// *starred* words take the accent colour and an underline. typed: true sets them in --serif italic and types them out;
+// that look is everywhere, so use it only when the brand's own type calls for it.
+function headline(key, text, { size = 88, weight = 700, lh = 1.14, color = "var(--ink)", accent = "var(--accent)", typed = false } = {}) {
   const k = (KIT[key] = { words: 0, letters: 0, size, strokes: [] });
   const lines = text.split("\n").map((line) => {
     const [plain = "", acc = "", tail = ""] = line.split("*");
     const words = plain.split(" ").filter(Boolean).map((w) => `<span class="mask hl-w"><span data-k="${key}w${k.words++}" class="t" style="font-weight:${weight};color:${color}">${w}</span></span>`);
     let accentHtml = "";
-    if (acc) {
+    if (acc && !typed) {
+      const width = measure(acc, size, weight);
+      k.strokes.push(width);
+      accentHtml = `<span style="position:relative;display:inline-flex;gap:.24em">${acc.split(" ").map((w) => `<span class="mask hl-w"><span data-k="${key}w${k.words++}" class="t" style="font-weight:${weight};color:${accent}">${w}</span></span>`).join("")}
+        <svg class="abs" style="left:0;top:${(size * 1.08).toFixed(1)}px;overflow:visible" width="${width.toFixed(1)}" height="${(size * 0.1).toFixed(1)}"><path data-k="${key}u${k.strokes.length - 1}" d="M0 ${(size * 0.04).toFixed(1)} H${width.toFixed(1)}" fill="none" stroke="${accent}" stroke-width="${(size * 0.05).toFixed(2)}"/></svg></span>`;
+    } else if (acc) {
       const letters = [...acc].map((ch) => `<span data-k="${key}a${k.letters++}" style="visibility:hidden">${ch === " " ? "&nbsp;" : ch}</span>`).join("");
       const width = measure(acc, size, 400, "font-family:var(--serif);font-style:italic");
       k.strokes.push(width);

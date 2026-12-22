@@ -1,8 +1,13 @@
 const FILM = {};
 const HOLDS = [];
 
-function film({ W = 1440, H = 1440, FPS = 60, BPM = 120, BEATS, holds = [] }) {
-  Object.assign(FILM, { W, H, FPS, BPM, BEATS, P: 60 / BPM });
+let V = false; // true when the frame is taller than wide: lay the scene out for it
+// loop: false for a film that ends (a trailer, a YouTube video); overlay: true for graphics drawn over footage.
+function film({ W = 1440, H = 1440, FPS = 60, BPM = 120, BEATS, holds = [], loop = true, overlay = false }) {
+  const size = new URLSearchParams(location.search).get("size");
+  if (size) [W, H] = size.split("x").map(Number);
+  V = H > W;
+  Object.assign(FILM, { W, H, FPS, BPM, BEATS, P: 60 / BPM, loop, overlay });
   FILM.frames = Math.round(BEATS * FILM.P * FPS);
   FILM.DURATION = FILM.frames / FPS;
   HOLDS.splice(0, HOLDS.length, ...holds);

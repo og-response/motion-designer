@@ -11,7 +11,7 @@ Say in the final report what you verified and what the user still has to confirm
 - **Prices and plans** only as the app sells them today; leave them out if unsure.
 - **App Store app previews** may only use screen captures of the app itself, with narration and text overlays allowed on top (App Review Guideline 2.3.4), and should not show prices (2.3.7). A rebuilt HTML film is for the website, social posts, press and launch pages. If the user asks for an App Store preview, say so and offer this film for those channels and/or a preview recorded from the app:
   - record the Simulator while playing through the beat map with fictional data: `xcrun simctl io booted recordVideo --codec=h264 --force take.mov` (Ctrl-C stops it);
-  - cut the music for 30 fps: `music_edit.py … --fps 30`; edit the takes to it with ffmpeg, scaled to the preview size;
+  - cut the music for 30 fps: `music_edit.py … --fps 30`; trim and join the takes in QuickTime Player or iMovie, at the preview size;
   - deliver what App Store Connect accepts: 15–30 s, at most 30 fps, 886 × 1920 portrait for 6.1–6.9″ iPhones, H.264 with stereo 256 kbps AAC; the poster frame defaults to 5 s. Previews autoplay muted, so captions must carry the story.
 
 ## Data on screen
@@ -22,7 +22,13 @@ All names, merchants, amounts, balances, dates, cards, accounts and people are f
 
 Record in `audio/SOURCE.md`: title, artist, source URL, licence name and link, the date it was obtained, the bars used, and any attribution the licence requires. Library licences differ on commercial use, ads, paid promotion, standalone redistribution and YouTube Content ID; quote the licence's own words for the use the user plans. If the user supplies a track, ask whether they hold the rights for this use.
 
-A track made with ACE-Step 1.5: its code and weights are MIT-licensed, and its model card allows commercial use of what it makes; record the model, the caption, the seed and the date in place of an artist and a licence. Whether music made by AI can be protected by copyright differs by country, and some platforms ask for AI-made audio to be labelled. Tell the user both. Sounds for the actions come from `sfx.py`, synthesized for the film: original, nothing to credit.
+Music from `score.mjs` and sounds from `sfx.py` are synthesised here, note by note: original, nothing to credit.
+
+A track made with ACE-Step 1.5: its code and weights are MIT-licensed, and its model card allows commercial use of what it makes; record the model, the caption, the seed and the date in place of an artist and a licence. Whether music made by AI can be protected by copyright differs by country, and some platforms ask for AI-made audio to be labelled. Tell the user both.
+
+## Generated pictures
+
+Keep `pictures.json` with the film: it records every prompt. Never generate a real person, a news event, a brand's mark, an app's interface, or a living artist's style by name. Tell the user which pictures are generated: some platforms ask for a label on realistic ones, and whether such pictures can be protected by copyright differs by country. In a film of a game or an app, a generated picture sets a mood; it must not look like gameplay or a screen that does not exist.
 
 ## Brands and marks
 
