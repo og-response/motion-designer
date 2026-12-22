@@ -3,9 +3,10 @@ import array
 import json
 import math
 import random
-import subprocess
 import wave
 from pathlib import Path
+
+from sound import mix
 
 SR = 44100
 NOTES = {"C": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "F": 5, "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8,
@@ -121,12 +122,6 @@ def hop(o, rng):
 SOUNDS = {"tick": tick, "click": click, "pop": pop, "thud": thud, "whoosh": whoosh, "swish": swish, "blip": blip, "chime": chime, "hop": hop}
 
 
-def lufs(path):
-    out = subprocess.run(["ffmpeg", "-v", "info", "-i", str(path), "-af", "ebur128=framelog=quiet", "-f", "null", "-"],
-                         capture_output=True, text=True).stderr
-    return float(out.rsplit("I:", 1)[1].split("LUFS")[0])
-
-
 def write(path, left, right):
     pcm = array.array("h", (max(-32767, min(32767, int(v * 32767))) for pair in zip(left, right) for v in pair))
     with wave.open(str(path), "wb") as w:
@@ -168,18 +163,10 @@ def main():
     write(stem, left, right)
     print(f"{len(film['cues'])} cues over {length:.3f}s: " + ", ".join(f"{v} {k}" for k, v in sorted(counts.items())) + f": {stem}")
     if a.music:
-        raw = Path(a.out + "-raw.wav")
-        graph = (f"[0:a]aresample={SR},volume={a.music_gain},equalizer=f=3500:t=q:w=1.2:g=-4[bed];"
-                 f"[bed][1:a]amix=inputs=2:normalize=0,apad=whole_dur={length:.6f},atrim=end_sample={n}")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", a.music, "-i", str(stem), "-filter_complex", graph,
-                        "-ac", "2", "-c:a", "pcm_f32le", str(raw)], check=True)
-        gain = a.lufs - lufs(raw)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-af",
-                        f"volume={gain:.2f}dB,alimiter=limit=0.84:attack=5:release=60:level=false:latency=1,apad=whole_dur={length:.6f},atrim=end_sample={n}",
-                        "-c:a", "pcm_s16le", a.out + ".wav"], check=True)
-        raw.unlink()
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", a.out + ".wav", "-c:a", "aac", "-b:a", "256k", a.out + ".m4a"], check=True)
-        print(a.out + ".wav", a.out + ".m4a")
+        here = Path.cwd()
+        print(mix({"out": [a.out + ".wav", a.out + ".m4a"], "length": n / SR, "lufs": a.lufs, "tracks": [
+            {"file": a.music, "gain": a.music_gain, "group": "bed", "eq": [["peak", 3500, 1.2, -4]]},
+            {"file": str(stem), "group": "sfx"}]}, here).strip())
 
 
 if __name__ == "__main__":

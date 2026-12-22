@@ -1,82 +1,67 @@
 # Motion
 
-The engine is `core.js` in the film. Every function takes the time `t` and returns a value; `apply(t)` in `scenes.js` sets every property of every layer from `t` alone.
+Everything is a function of `t` (seconds). `apply(t)` in `scenes.js` sets every property of every layer from `t` alone.
 
-## The grid
+## The clock
 
 ```js
-film({ BPM: 128.998, BEATS: 100, holds: [[7.9, 3], [14.5, 2]] });   // first line of scenes.js
-const B = (b) => (b + HOLDS.reduce((s, [at, len]) => s + (b >= at ? len : 0), 0) - 1) * FILM.P;  // core.js
+film({ W: 1920, H: 1080, BPM: 108, BEATS: 52, loop: false, holds: [[7.9, 2]] });   // first line of scenes.js
+B(9)            // the time of beat 9, counted from 1; B(9.5) is half a beat later
 ```
 
-- **Story beats.** Write every time as `B(n)`: story beat `n` is the n-th visual change. `B(6) + 0.12` means 0.12 s after beat 6.
-- **Holds.** `[at, len]` adds `len` whole beats before every story beat `≥ at`. Put a hold after each result the viewer must read (a saved row, a filled form, a chart). Two beats at 120–130 BPM is about a second. Holds are whole beats, so later actions stay on the beat. Set `at` just after the last action of the result (7.9 holds after beat 7 finishes).
-- **Length.** `BEATS` is story beats plus all holds; the music cut must have exactly that many beats (`music_edit.py` prints them, see [music](music.md)), and a whole number of bars. `FILM.frames` rounds to whole frames.
-- **No track yet?** Time the film at the tempo you expect (120–128 BPM) and cut the music to it later; only `BPM` changes.
-- **Formats.** 1440 × 1440 square (posts; export 1080 from it if a platform needs it), 1080 × 1920 vertical (Reels, Shorts, TikTok), 1920 × 1080 landscape (site hero, YouTube): `film({ W, H, ... })`. Recompose the cameras and caption positions for the new frame.
+- `BPM` and `BEATS` are what `score.mjs` or `music_edit.py` printed, unrounded. `loop: false` for a film that ends; without it the last frame has to meet the first (`loop(t, cycles)` gives motion that does).
+- A hold `[at, len]` adds whole beats before every beat from `at` on: change the time a viewer gets without retiming the rest.
+- Pictures change on beats 1, 5, 9 …; words and details in between. Not everything on the beat: small things land 0.05–0.1 s after it.
 
-## Primitives
+## Numbers
 
-| Call | Use it for |
+| What | Time and curve |
 |---|---|
-| `prog(t, t0, dur, E.x)` | 0 → 1 over `dur` with an easing: moves, fades of chrome, clip reveals |
-| `spring(t, t0, response, damping)` | things that land: sheets (0.5, 0.9), a button popping in (0.42, 0.62), text rising (0.5, 0.88). Can overshoot above 1; `clamp` it when overshoot would uncover something |
-| `track(t, base, keys)` | a value that moves several times (a scroll offset, a camera zoom): `keys = [{ t, d, to, e }]` or `{ t, to, spring: [r, d] }`; each move starts from the previous target |
-| `press(t, t0, depth)` | a tap on a control: dips to `depth`, springs back |
-| `pulse(t, t0, dur)` | 0 → 1 → 0 accent (a dot that beats once) |
-| `rise(el, p)` / `sink(el, p)` | text inside a `.mask` slot coming up into view / leaving upward |
-| `roller(host, css)` + `roll(r, t, steps)` | a number that changes: the old value slides out as the new one rises |
-| `mixRect(a, b, p)` + `rectCss(el, r)` | a shape morphing between two rects with radius (dot → screen, row → card, screen → icon) |
-| `measure(text, size, weight, css)` | real laid-out text width, for badges, underlines, centring. Never canvas `measureText` |
-| `show(el, on)` | visibility; a hidden parent hides its children |
-| `sym(key, size, color)` | an SF Symbol packed into `assets.js` |
+| A thing arrives | 0.35–0.5 s, `E.out`, or `spring(t, t0, 0.45, 0.85)`; overshoot (damping under 0.8) for toys and hits only |
+| It leaves | 0.2–0.25 s, `E.in`; most things are simply cut away with the shot |
+| Lines of a headline | 0.4 s each, a beat or half a beat apart; related items 0.02–0.06 s apart, unevenly |
+| Interface changes | 0.25–0.35 s, `E.snappy`; a tap: finger 0.08 s before the beat, press on it, result 0.1 s after |
+| Camera move | 0.8–1.4 s, `E.smooth`; or a drift through the whole shot, 5–15 % |
+| A hit | full size on the beat, settled in 0.25 s; shake 0.3–0.5 s, 12–26 px |
+| Landed titles | still. No breathing, no float |
 
-Easings: `E.out` for arrivals, `E.in` for exits, `E.smooth` for camera moves, `E.inOut` for shape morphs, `E.snappy` for UI state changes (a card resizing, a list shifting).
+One main move per shot. Two things never move at once unless one causes the other. Bigger things move slower. Keep the direction of travel across a cut.
 
-## Vocabulary
+## Leaving a shot
 
-Name moves by feel and keep one set per film:
+Mostly a hard cut on a beat, from motion into motion. For the few that carry the film:
 
-| Feel | How |
+| Cut | How |
 |---|---|
-| **arrive** | `E.out` or a spring with a touch of overshoot; things come from below or from the element that caused them |
-| **settle** | a spring with damping ≥ 0.86; for panels, cards, sheets, selections |
-| **depart** | `E.in`, faster than the arrival; last in, first out |
-| **snap** | `E.snappy`; UI state changes: a list shifting, a card resizing |
-| **glide** | `E.smooth` over 0.8–1.2 s; camera moves |
-| **drift** | 2–3 % over a hold; the camera never fully stops |
+| Through an object: an eye, a door, a button | push in (0.35 s, `E.in`) and `warpCut(t, at, "zoom", 0.6)` in `post(t)` |
+| An object becomes the world | `mixRect` from its rect to the frame, 0.65 s, contents appear after |
+| The camera is thrown | `warpCut(t, at, "whip" or "whipUp", 0.45)`, both shots drifting that way |
+| A colour floods from what was touched | `iris(el, p, x, y)`, 0.4 s |
+| Match | the same shape, place and size in both shots, hard cut |
+| Silence | the music stops, one long still picture |
 
-- **One relay object.** A small brand element (a dot, a row, a line) travels through the whole film (it becomes the device, marks what changed, returns to the logo) so the first and last frames rhyme.
-- **An accent with one meaning.** The accent marks *now* or *just changed*; new values arrive in it and cool to the neutral ink. Don't spend it on decoration.
-- **Something moves on every beat, scenes change on bar lines.**
+At most three warped cuts in 30 s, never two of a kind in a row. No crossfades, except time passing.
 
-## Timing that reads
+## Tools
 
-- One visual change per beat. An action takes 0.3–0.5 s; its result then holds for 1–2 s (a hold) before the next action.
-- Text comes in with `rise` in 0.35–0.45 s, staggered 0.06–0.1 s per line; it leaves faster (0.25–0.3 s, `E.in`), last line first.
-- A tap is a beat on its own: the finger marker appears 0.08 s before the beat, the control presses on the beat, the next screen starts 0.1–0.15 s after it. Never tap something in the same beat it appears.
-- Camera moves take 0.8–1.2 s (`E.smooth`) and happen between actions, never during one. During a hold the camera keeps easing in (`drifted`, 0.8 % a second) so a still screen is not a frozen frame.
-- The biggest reveal lands on the music's drop. Put the drop in the beat map first and plan backwards from it.
-- End where you started: the frame after the last equals the first, so the film loops. Ambient motion (breathing, a camera sway, a float) uses `loop(t, cycles)`, which completes whole cycles over the film.
+| Call | Use |
+|---|---|
+| `prog(t, t0, dur, E.x)` | 0 → 1 with an easing: `out`, `in`, `smooth`, `inOut`, `snappy` |
+| `spring(t, t0, response, damping)` | what lands; `clamp` it where overshoot would uncover something |
+| `track(t, base, [{ t, to, d, e }, { t, to, spring }])` | a value with several moves in a row |
+| `press`, `pulse(t, t0, dur)`, `loop(t, cycles)` | a tap; 0 → 1 → 0; motion that closes with the film |
+| `rise(el, p)`, `sink(el, p)` | text in a `.mask` coming up or leaving |
+| `roller(host, css)` + `roll(r, t, steps)` | a value that rolls to the next |
+| `mixRect(a, b, p)` + `rectCss(el, r)` | one shape becoming another |
+| `measure(text, size, weight, css)` | the real width of set text; `css` as in a style attribute. A line that fills 768 px: `size = 100 * 768 / measure("RED SLIPS", 100, 800, "font-family:Futura")` |
+| `show(el, on)`, `setT(el, v)`, `sym(key, size, color)` | visibility, transform, an SF Symbol |
 
-## Transitions that worked
-
-Use the app's own shapes and actions to get from one scene to the next.
-
-- **Dot → phone.** A brand dot (from the wordmark) flies to the stage centre and shrinks as the screen opens out from under it (`mixRect(dot, FULL)`), then the frame and bezel grow (`edge` 0 → 1) and the side buttons appear.
-- **Tap → sheet.** Finger marker, `press()` on the button, the sheet springs up from the bottom (response 0.5, damping 0.9), its content rises in after it.
-- **Save → result.** The sheet drops away (`E.in`), the new row slides into the list and pushes the others down (`E.snappy`), the balance rolls to the new value. Hold.
-- **Voice input.** Mic button → a listening card springs up; the waveform animates as a function of `t` (a highlight band sweeping `(t - t0) / 0.9 % 1`); the spoken phrase appears beside the phone, line by line, as said; stop → the card shrinks to a working state with a spinner (rotation from `t`) → the form fills field by field, and underlines in the phrase connect words to the fields they filled.
-- **Receipt scan.** The camera sheet slides up over a photographed receipt (drawn in HTML: paper with a zigzag edge, points ordered right to left); a detection quad locks onto the paper (spring from 1.22× to 1×); shutter press; the page straightens and flies into a thumbnail; a reading state with a spinner; the review card springs in with the recognised fields rising one by one.
-- **App ↔ Home Screen.** The app screen shrinks into its icon on a Home Screen grid (rect morph to the icon's rect), the status bar turns white over the wallpaper, widgets show the numbers the film just produced.
-- **Close onto the icon.** At the end the screen morphs into the app icon while the camera scales so the icon lands at stage centre at its final size; the icon opens as a circle clip; the icon becomes the brand dot and flies home to the wordmark.
-- **Caption beside the phone.** The camera moves the phone to one side; the caption rises in masks line by line on the free side, never over the phone, and sinks out before the phone moves back.
+`$` holds every element with `data-k` after `collect(stage)`. The stage's own size is `FILM.W` × `FILM.H`; `V` is true when it is vertical.
 
 ## Traps
 
-- Text that comes to rest at a fractional pixel position: Chrome may draw it half a pixel apart depending on what was drawn before, which `check.mjs` reports as frames that differ by seek order. Round resting positions of type (`Math.round`), keep fractions for motion only.
-- Content appearing while the screen is still opening: start content after the rect morph ends.
-- A layer shown with `show()` one frame before its transform starts: it flashes in its end position. Show it at the same `t` the motion starts from its start position.
-- `spring()` overshoot pushing a sliding sheet past its rest and uncovering the screen behind it: `clamp(spring(...), 0, 1)`.
-- Two moves on the same property from different scenes: give each layer one owner in `apply`, or combine with `track()`.
-- Caches keyed by anything other than the value they mirror (a text node cache is fine; a "last beat" counter is not).
+- Show a layer at the same `t` its motion starts, or it flashes in its end position.
+- One owner for each property. Two scenes moving one layer: combine with `track()`.
+- Text at rest sits on whole pixels: `Math.round` its resting place.
+- A mask cuts descenders: height at least 1.2 × the font size.
+- Spring overshoot on a sheet uncovers what is behind it: `clamp(spring(…))`.

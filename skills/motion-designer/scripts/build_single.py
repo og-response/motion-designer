@@ -30,6 +30,14 @@ html = re.sub(r'<link rel="stylesheet" href="([^"]+)">',
               lambda m: f"<style>\n{(root / m[1]).read_text()}\n</style>" if local(m[1]) else m[0], html)
 html = re.sub(r'<script src="([^"]+)"></script>',
               lambda m: "<script>\n" + (root / m[1]).read_text().replace("</script", "<\\/script") + "\n</script>" if local(m[1]) else m[0], html)
+def one_track(m):
+    """A player lists its soundtracks best first: keep the first that is there."""
+    tracks = re.findall(r'<source src="([^"]+)">', m[2])
+    best = next((x for x in tracks if not local(x) or (root / x).exists()), tracks[-1])
+    return f'{m[1]}<source src="{best}"></audio>'
+
+
+html = re.sub(r'(<audio\b[^>]*>)((?:\s*<source src="[^"]+">)+)\s*</audio>', one_track, html)
 html = re.sub(r'(<(img|audio|source|video)\b[^>]*\bsrc=")([^"]+)(")',
               lambda m: m[1] + ("" if no_audio and m[2] in ("audio", "source") else data_uri(root / m[3])) + m[4] if local(m[3]) else m[0], html)
 

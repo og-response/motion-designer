@@ -27,7 +27,7 @@
   <a href="#films" data-magnetic><span class="br">[</span>Films<span class="br">]</span></a>
   <a href="#how" data-magnetic><span class="br">[</span>How it works<span class="br">]</span></a>
   <a href="#install" data-magnetic><span class="br">[</span>Install<span class="br">]</span></a>
-  <a class="nav-star" href="https://github.com/kaventro/motion-designer" target="_blank" rel="noopener" data-magnetic aria-label="Star motion-designer on GitHub"><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span class="star-word">Star</span><span class="star-count" data-stars hidden></span></a>
+  <a class="nav-star" href="https://github.com/og-response/motion-designer" target="_blank" rel="noopener" data-magnetic aria-label="Star motion-designer on GitHub"><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span class="star-word">Star</span><span class="star-count" data-stars hidden></span></a>
 </nav>
 
 <header class="hero" id="top">
@@ -59,10 +59,19 @@
     <div class="head">
       <p class="label">[ Films ]</p>
       <h2 id="films-title">Films it has made</h2>
-      <p class="lede">Six of these films were planned, built, checked and rendered with the skill in a Claude Code session; the Lomi showreel was made in one with HyperFrames. They play here without sound; click one to watch it with its music.</p>
+      <p class="lede">All of them were made in Claude Code sessions, six with the skill. Lights Out came first and became its 3D route; the Lomi showreel was made with HyperFrames. They play here without sound; click one to watch it with its music.</p>
     </div>
 
     <div class="grid">
+      <a class="film film-race" href="../examples/lights-out/preview.mp4" data-film="race" data-cursor="Play">
+        <video src="../examples/lights-out/preview.mp4#t=6" poster="../examples/lights-out/poster.jpg" muted loop playsinline preload="metadata"></video>
+        <span class="tag">3D · made with Blender</span>
+        <span class="film-info">
+          <strong>Lights Out</strong>
+          <span class="meta">60 s · 144 BPM · Night race</span>
+          <span class="desc">A whole race in one minute: the start, a crash, a pit stop, the last-lap pass and the podium. Every car, spark and engine note is made by code.</span>
+        </span>
+      </a>
       <div class="reels">
         <a class="film film-reel" href="../docs/showreel/preview.mp4" data-film="showreel" data-cursor="Play">
           <video src="../docs/showreel/preview.mp4" poster="../docs/showreel/poster.jpg" muted loop playsinline preload="metadata"></video>
@@ -138,6 +147,7 @@
           <li>Feature cards</li>
           <li>Type-led films</li>
           <li>Short stings</li>
+          <li>Action films in 3D, with Blender</li>
         </ul>
         <p class="label">Seven styles</p>
         <ul class="chips">
@@ -181,7 +191,7 @@
         <li><span class="n">02</span><div><h3>Beat map</h3><p>Makes an original track or takes yours, finds the tempo, bar one and the drop, and puts every move on a beat. Four stills come first, for you to approve.</p></div></li>
         <li><span class="n">03</span><div><h3>Build</h3><p>Rebuilds your real screens in HTML from the code and screenshots, inside an iPhone or a window on a laptop. Web, Tauri and Electron apps can be captured as they are.</p></div></li>
         <li><span class="n">04</span><div><h3>Check</h3><p>Reads the code for clocks, timers and random numbers, seeks through the film every 0.05 s looking for errors and makes sure the loop closes.</p></div></li>
-        <li><span class="n">05</span><div><h3>Render</h3><p>Headless Chrome into ffmpeg, supersampled 2×. You also get a muted loop, a poster and the whole film as one HTML file.</p></div></li>
+        <li><span class="n">05</span><div><h3>Render</h3><p>Headless Chrome draws and encodes every frame, supersampled 2× with motion blur. You also get a muted loop, a poster and the whole film as one HTML file.</p></div></li>
       </ol>
     </div>
 
@@ -191,7 +201,7 @@
         <li><span class="k">Music</span><span class="v">ACE-Step 1.5</span><span class="l">MIT</span></li>
         <li><span class="k">Voice</span><span class="v">Chatterbox or Kokoro-82M</span><span class="l">MIT · Apache-2.0</span></li>
         <li><span class="k">Sounds</span><span class="v">synthesized by sfx.py</span><span class="l">original</span></li>
-        <li><span class="k">Render</span><span class="v">Chrome and ffmpeg</span><span class="l">local</span></li>
+        <li><span class="k">Render</span><span class="v">Chrome alone</span><span class="l">local</span></li>
       </ul>
       <p>No API keys, no cloud renders. The skill itself is MIT-licensed.</p>
     </div>
@@ -216,22 +226,22 @@
     <div class="install-card">
       <div class="install-pebble pebble-host" data-pebble="install" data-cursor="Poke" aria-hidden="true"></div>
       <div class="cmdline">
-        <code><span class="dim">$</span> npx skills add kaventro/motion-designer</code>
-        <button class="copy" type="button" data-copy="npx skills add kaventro/motion-designer" data-magnetic>Copy</button>
+        <code><span class="dim">$</span> npx skills add og-response/motion-designer</code>
+        <button class="copy" type="button" data-copy="npx skills add og-response/motion-designer" data-magnetic>Copy</button>
       </div>
       <p class="then">Then open your app's repository in Claude Code and type <code>/motion-designer</code>.</p>
       <div class="plugin">
         <p class="plugin-title">Or as a Claude Code plugin</p>
         <div class="plugin-body">
-          <code>/plugin marketplace add kaventro/motion-designer</code>
+          <code>/plugin marketplace add og-response/motion-designer</code>
           <code>/plugin install motion-designer@motion-designer</code>
           <p>Plugin commands carry the plugin's name, so there the command is <code>/motion-designer:motion-designer</code>.</p>
         </div>
       </div>
-      <p class="needs">It needs Node 22+, Chrome, ffmpeg, Python 3 and uv. On the first run it checks what's missing, tells you why it needs it and installs only what you agree to. The voice and music models come only when you want a voiceover or an original track.</p>
+      <p class="needs">It needs Node 22+, Chrome and Python 3, and no video tools; only 3D films also need Blender. It installs nothing by itself: anything optional is offered with its command and size first. The voice and music models come only when you want a voiceover or an original track.</p>
       <div class="star-row">
         <p>If you like it, a star on GitHub helps other people find it.</p>
-        <a class="btn btn-star" href="https://github.com/kaventro/motion-designer" target="_blank" rel="noopener" data-magnetic><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span>Star on GitHub</span><span class="star-count" data-stars hidden></span></a>
+        <a class="btn btn-star" href="https://github.com/og-response/motion-designer" target="_blank" rel="noopener" data-magnetic><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span>Star on GitHub</span><span class="star-count" data-stars hidden></span></a>
       </div>
     </div>
   </section>
@@ -241,11 +251,11 @@
 <footer class="foot">
   <p class="sign">motion-designer</p>
   <nav class="foot-links" aria-label="Links">
-    <a href="https://github.com/kaventro/motion-designer">GitHub</a>
-    <a href="https://github.com/kaventro/motion-designer#readme">README</a>
-    <a href="https://github.com/kaventro/motion-designer/blob/main/LICENSE">MIT License</a>
+    <a href="https://github.com/og-response/motion-designer">GitHub</a>
+    <a href="https://github.com/og-response/motion-designer#readme">README</a>
+    <a href="https://github.com/og-response/motion-designer/blob/main/LICENSE">MIT License</a>
   </nav>
-  <p class="credits">Music in the films: “Digital Clouds” by Alejandro Magaña (<a href="https://mixkit.co/license/">Mixkit License</a>) in Rolyn; “Ethereal Pulse” by <a href="https://surf-house-productions.bandcamp.com">Surf House Productions</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) in Oryn; original ACE-Step tracks in the story film and the skill's own film. Voices made with Chatterbox carry Resemble AI's inaudible watermark. Rolyn, Oryn and Lomi are real apps by the author, Appname is made up, and the merchant logos in Rolyn belong to their owners. Claude Code is made by Anthropic; this skill is independent.</p>
+  <p class="credits">Music in the films: “Digital Clouds” by Alejandro Magaña (<a href="https://mixkit.co/license/">Mixkit License</a>) in Rolyn; “Ethereal Pulse” by <a href="https://surf-house-productions.bandcamp.com">Surf House Productions</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) in Oryn; original ACE-Step tracks in the story film and the skill's own film; computed scores in the Oryn and Lomi showreels and in Lights Out. Voices made with Chatterbox carry Resemble AI's inaudible watermark. Rolyn, Oryn and Lomi are real apps by the author, Appname and the race in Lights Out are made up, and the merchant logos in Rolyn belong to their owners. Claude Code is made by Anthropic; this skill is independent.</p>
 </footer>
 
 <dialog class="player" aria-label="Film">

@@ -28,6 +28,11 @@
       poster: "../examples/oryn/poster.jpg",
       cap: "Oryn. Music: “Ethereal Pulse” by <a href=\"https://surf-house-productions.bandcamp.com\">Surf House Productions</a>, <a href=\"https://creativecommons.org/licenses/by/4.0/\">CC BY 4.0</a>. Voice: Chatterbox.",
     },
+    race: {
+      src: "../examples/lights-out/preview.mp4",
+      poster: "../examples/lights-out/poster.jpg",
+      cap: "Lights Out, a night race in one minute, made in a Claude Code session with Blender. The music, the engines and the radio voices are computed, with no samples. The series, teams and drivers are made up.",
+    },
     showreel: {
       src: "../docs/showreel/preview.mp4",
       poster: "../docs/showreel/poster.jpg",
@@ -351,7 +356,7 @@ ${eye(id, "L")}${eye(id, "R")}
       const saved = JSON.parse(sessionStorage.getItem("md-stars") || "null");
       if (saved && Date.now() - saved.at < 600000) return show(saved.n);
     } catch {}
-    fetch("https://api.github.com/repos/kaventro/motion-designer", { headers: { Accept: "application/vnd.github+json" } })
+    fetch("https://api.github.com/repos/og-response/motion-designer", { headers: { Accept: "application/vnd.github+json" } })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((repo) => {
         show(repo.stargazers_count);

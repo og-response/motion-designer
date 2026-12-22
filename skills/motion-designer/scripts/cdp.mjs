@@ -34,21 +34,28 @@ export async function openPage(url, { width = 1440, height = 1440, scale = 1 } =
   if (!CHROME) throw new Error("Chrome not found: run scripts/doctor.sh, or set CHROME to a Chrome or Chromium binary");
   const profile = mkdtempSync(join(tmpdir(), "motion-designer-"));
   const headless = basename(CHROME).startsWith("chrome-headless-shell") ? [] : ["--headless=new"];
+  const gpu = process.env.MOTION_DESIGNER_GPU === "0" ? ["--disable-gpu"] : ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "darwin" ? ["--use-angle=metal"] : [])];
   const chrome = spawn(CHROME, [
-    ...headless, "--disable-gpu", "--hide-scrollbars", "--mute-audio",
+    ...headless, ...gpu, "--disable-gpu-vsync", "--disable-frame-rate-limit", "--hide-scrollbars", "--mute-audio",
+    "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
     "--run-all-compositor-stages-before-draw", "--disable-low-res-tiling", "--disable-partial-raster",
     "--allow-file-access-from-files", `--force-device-scale-factor=${scale}`,
     `--window-size=${width},${height}`, "--remote-debugging-port=0",
     `--user-data-dir=${profile}`, "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
+  // Whatever happens to this script, its Chrome goes with it.
+  const last = () => { try { chrome.kill("SIGKILL"); } catch {} };
+  process.once("exit", last);
   const quit = async () => {
+    process.removeListener("exit", last);
     if (chrome.exitCode === null && chrome.signalCode === null) {
       const gone = new Promise((r) => chrome.once("exit", r));
       chrome.kill("SIGTERM");
-      const stuck = setTimeout(() => chrome.kill("SIGKILL"), 5000);
+      const stuck = setTimeout(() => chrome.kill("SIGKILL"), 1500);
       await gone;
       clearTimeout(stuck);
     }
+    chrome.stderr.destroy();
     for (let attempt = 1; attempt <= 6; attempt++) {
       try {
         rmSync(profile, { recursive: true, force: true });
@@ -139,8 +146,8 @@ async function connect(chrome, url, { scale, width, height }, quit) {
   return { send, evaluate, screenshot, resize, close, errors };
 }
 
-export async function openFilm(pagePath, { scale = 1 } = {}) {
-  const url = `${pathToFileURL(pagePath).href}?render`;
+export async function openFilm(pagePath, { scale = 1, size = null } = {}) {
+  const url = `${pathToFileURL(pagePath).href}?render${size ? `&size=${size}` : ""}`;
   const page = await openPage(url, { scale });
   try {
     const info = await page.evaluate("seek(0).then(() => window.FILM_INFO)");

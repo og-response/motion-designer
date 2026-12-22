@@ -15,7 +15,7 @@ function desktopMarkup(appHtml, { name = "Appname", menu = ["File", "Edit", "Vie
         <div class="abs" data-k="bezel" style="background:#0B0B0C;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)"></div>
         <div class="abs" data-k="display" style="left:0;top:0;width:${SCREEN.W}px;height:${SCREEN.H}px;overflow:hidden">
           <div class="full" data-k="desk" style="background:radial-gradient(120% 90% at 30% 20%,var(--wall1),var(--wall2))">
-            <div class="abs row" data-k="menubar" style="left:0;top:0;right:0;height:26px;padding:0 16px;gap:20px;font-size:13.5px;color:var(--menuInk);background:var(--menuBg)">
+            <div class="abs row" data-k="menubar" data-ui style="left:0;top:0;right:0;height:26px;padding:0 16px;gap:20px;font-size:13.5px;color:var(--menuInk);background:var(--menuBg)">
               <b>${name}</b>${menu.map((m) => `<span>${m}</span>`).join("")}
               <span class="row" style="margin-left:auto;gap:14px">${extra}${tray}<span>${clock}</span></span>
             </div>
@@ -25,7 +25,7 @@ function desktopMarkup(appHtml, { name = "Appname", menu = ["File", "Edit", "Vie
             </div>
           </div>
           <div class="abs" data-k="winShadow"></div>
-          <div class="abs" data-k="win" style="left:${WIN.x}px;top:${WIN.y}px;width:${WIN.w}px;height:${WIN.h}px">
+          <div class="abs" data-k="win" data-ui style="left:${WIN.x}px;top:${WIN.y}px;width:${WIN.w}px;height:${WIN.h}px">
             <div class="abs" data-k="winClip" style="left:0;top:0;width:${WIN.w}px;height:${WIN.h}px;background:var(--winBg)">
               ${appHtml}
               <div class="abs row" data-k="lights" style="left:20px;top:20px;gap:8px">

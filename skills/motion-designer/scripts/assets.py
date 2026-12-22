@@ -47,6 +47,9 @@ def main():
     out = Path(a.out)
     out.write_text("window.ASSETS = " + json.dumps({"fonts": fonts, "img": img, "sym": sym}, separators=(",", ":")) + ";\n")
     print(f"{out}: {len(fonts)} fonts, {len(img)} images, {len(sym)} symbols, {out.stat().st_size / 1e6:.2f} MB")
+    heavy = [path for _, path in a.img if path.lower().endswith(".png") and Path(path).stat().st_size > 1.5e6]
+    if heavy:
+        print(f"{', '.join(Path(h).name for h in heavy)}: a picture without a clear background is ten times smaller as JPEG, for example: sips -s format jpeg -s formatOptions 92 in.png --out out.jpg")
 
 
 if __name__ == "__main__":

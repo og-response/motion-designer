@@ -1,19 +1,13 @@
 import argparse
-import array
 import json
 import math
-import subprocess
+import tempfile
+from pathlib import Path
+
+from sound import audio, samples
 
 SR = 11025
 HOP = 64
-
-
-def decode(path):
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"],
-                         check=True, capture_output=True).stdout
-    x = array.array("f")
-    x.frombytes(raw)
-    return x
 
 
 def onset_envelope(x):
@@ -111,18 +105,9 @@ def rms(x, a, b):
 
 
 def spectral(path):
-    out = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-af",
-                          "aformat=channel_layouts=mono,aresample=22050,aspectralstats=win_size=2048:overlap=0.5:measure=centroid+flatness,"
-                          "ametadata=print:file=-", "-f", "null", "-"], check=True, capture_output=True, text=True).stdout
-    frames = []
-    for line in out.splitlines():
-        if line.startswith("frame:"):
-            frames.append([float(line.rsplit("pts_time:", 1)[1]), math.nan, math.nan])
-        elif ".centroid=" in line:
-            frames[-1][1] = float(line.split("=")[1])
-        elif ".flatness=" in line:
-            frames[-1][2] = float(line.split("=")[1])
-    return [f for f in frames if f[1] == f[1] and f[2] == f[2]]
+    with tempfile.TemporaryDirectory() as t:
+        audio("features", path, f"{t}/f.json")
+        return json.loads(Path(t, "f.json").read_text())
 
 
 def attacks(env):
@@ -165,19 +150,10 @@ def summary(bars, bpm):
 
 
 def draw_sheet(path, out, bars, bar_len):
-    duration = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
-                                    check=True, capture_output=True, text=True).stdout)
-    w, h = 1600, 480
-    boxes = []
-    for b in bars:
-        x = round(b["start"] / duration * w)
-        first = b["bar"] % 4 == 1
-        boxes.append(f"drawbox=x={x}:y=0:w={2 if first else 1}:h={h}:color=white@{0.7 if first else 0.3}:t=fill")
-        if b["mark"]:
-            boxes.append(f"drawbox=x={x}:y=0:w={round(bar_len / duration * w)}:h=10:color={'0x3DDC84' if b['mark'] == 'drop' else '0xFF5A5A'}:t=fill")
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-lavfi",
-                    f"showspectrumpic=s={w}x{h}:legend=0:mode=combined:color=intensity:scale=log:fscale=log:start=40:stop=16000,{','.join(boxes)}",
-                    out], check=True)
+    lines = [{"at": b["start"], "strong": b["bar"] % 4 == 1, "mark": b["mark"], "len": bar_len} for b in bars]
+    with tempfile.TemporaryDirectory() as t:
+        Path(t, "bars.json").write_text(json.dumps(lines))
+        audio("picture", path, out, f"{t}/bars.json")
 
 
 def bar_table(x, bpm, beat0, beats_per_bar):
@@ -219,7 +195,7 @@ def main():
     ap.add_argument("--json")
     ap.add_argument("--sheet")
     a = ap.parse_args()
-    x = decode(a.track)
+    x = samples(a.track, SR)
     env = onset_envelope(x)
     bpm, beat0 = fit(env, *fit(env, *tempo(env)))
     bar1, bars, margin = bar_table(x, bpm, beat0, a.beats_per_bar)

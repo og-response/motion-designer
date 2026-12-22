@@ -1,6 +1,7 @@
 import argparse
 import json
-import subprocess
+
+from sound import audio
 
 
 def main():
@@ -23,12 +24,8 @@ def main():
     last = max(b["bar"] for b in g["bars"])
     assert a.from_bar + a.bars - 1 <= last, f"the track has {last} whole bars; bars {a.from_bar}–{a.from_bar + a.bars - 1} run past it"
 
-    af = (f"aresample=44100,apad,atrim=end_sample={round(length * 44100)},"
-          f"afade=t=in:d=0.006,afade=t=out:st={length - 0.012:.6f}:d=0.012")
     wav, m4a = a.out + ".wav", a.out + ".m4a"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start:.6f}", "-t", f"{length + 0.1:.6f}", "-i", a.track,
-                    "-af", af, "-ac", "2", "-c:a", "pcm_s16le", wav], check=True)
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav, "-c:a", "aac", "-b:a", "256k", m4a], check=True)
+    audio("convert", a.track, wav, m4a, "--from", f"{start:.6f}", "--samples", round(length * 44100), "--fade", "0.006,0.012", "--stereo")
 
     beats = a.bars * g["beats_per_bar"]
     print(f"bars {a.from_bar}–{a.from_bar + a.bars - 1}: {start:.4f}s → {start + length:.4f}s, "

@@ -1,73 +1,35 @@
 # Film types
 
-The brief names one type. All of them run on the same engine (one page, every frame from `seek(t)`, on the music's grid) and pass the same checks; what changes is the story's shape, the format and what fills the frame.
-
-| Type | Best for | Length · format | Built from |
+| Type | Length | Start from | Shape |
 |---|---|---|---|
-| Product film | showing the app itself working | 30–60 s · square or landscape | `templates/mobile`, `templates/desktop` |
-| Story | a launch with a point of view: a problem, the product, what changes | 25–45 s · landscape, square or vertical | `templates/story` |
-| Feature cards | several features, quickly, for a store page or a social post | 15–30 s · vertical or square | `templates/story` (panels only) |
-| Type-led | a statement the app backs up; editorial brands | 15–30 s · any | `templates/story` (lines only) |
-| Sting | an intro, an outro, a logo reveal | 3–8 s · any, loops | any template, one scene |
+| Teaser or trailer: a game, a launch, an event | 15–40 s | `blank` | a face or a question → the world → what you do → who is against you → silence → the prize → the name |
+| Product film: the app at work | 20–60 s | `mobile`, `desktop` | the result first, then three real flows that grow out of each other, the best on the drop, the name |
+| Story: a point of view | 25–45 s | `story` | what is wrong (6 s), the product arrives, three or four things it changes, the ask |
+| Explainer | 30–90 s with a [voice](voiceover.md), 10–20 s without | `blank` | one question, one picture per step, the answer; the picture shows what the voice does not say. Without a voice: at most six words a step, and the answer is the last frame |
+| Data video | 8–30 s | `blank` | one number or one line of a chart, what moved it, what it means; axis and source stay visible |
+| Kinetic type, lyric video | 10–40 s | `blank` | a line per phrase, set in space before it moves; sizes differ by three times or more |
+| Photo montage | 15–60 s | `blank` | `planes()` on each photo, cuts on the music, three lengths of shot |
+| Action in 3D: a race, a chase, a machine at work | 15–60 s | `blender` | [blender](blender.md): real events cut on beats, 1–3 s a shot, one slow-motion moment, the winner, the name |
+| Titles or sting | 3–8 s | `blank` | one idea, one hit, the name; `loop: true` if it repeats |
+| Graphics over footage | the footage's | `overlay` | captions, names, callouts; `--under footage.mp4` on every render command |
+| Cover, thumbnail | one frame | `cover` | [pictures](pictures.md#covers) |
 
-A **social cut** is any of these at 15–25 s in 1080 × 1920, with the strongest moment in the first two seconds.
+**A shot list that works** (a 28 s teaser, 52 beats at 108 BPM). Lengths differ, density rises, and one bar is silent:
 
-## Product film
-
-The app's real interface inside its device, one camera, every move on the beat: the wordmark becomes the app, the flows follow one another, the key result lands on the drop, the camera pulls back, and the last frame meets the first. The rest of this skill describes it in detail ([phone](phone.md), [desktop](desktop.md)).
-
-## Story
-
-A point of view in three acts, told by a narrator: a line of type, or the brand's character.
-
-1. **Hook** (2–4 lines, 6–10 s): who is speaking and what is wrong. Each line is a short sentence that types in on the beat; one word in it carries the accent. A character, if there is one, acts every line.
-2. **Arrival** (1–2 lines): the product appears with its wordmark and its real interface, in a phone or a window.
-3. **Features** (3–5 scenes, 3–5 s each): each is a panel. A headline of four to eight words says what it does for the viewer, with one accent word; beside it the app's real interface (cards, a screen, a control) does exactly that, in motion (a toggle flips, a number counts, a line draws, a row lands). The character, small in a corner, reacts.
-4. **End card**: logo and wordmark, the line with its accent word, a call to action (a button with the product's own words for it), the address, and three or four facts in small type. The last frame leads back into the first.
-
-How it is built:
-
-- **Accent words.** A headline's plain words are set in the display sans; the accent word is set apart (an italic serif, the brand's accent colour, a stroke drawn under it) and types in letter by letter after the rest has landed. One accent per line, never two.
-- **Panels.** Each scene is a coloured field with rounded panels on it: a narrow one for the headline, a wide one for the interface. Scenes change colour on bar lines; a panel slides in from the side the story moves to, the next scene's panels push it out. Colours come from the brand, a pale tint of each.
-- **Interface as cards.** The app's real components, rebuilt at a readable size: a list row, a balance, a chart, a toggle, a status pill. Each card does one thing on a beat; numbers roll, lines draw along their length, toggles spring.
-- **Sound.** A quiet bed under the words, and a small sound on every action that matters: ticks as the accent types, a pop on each check, a whoosh on each wipe, a chime on the logo ([music](music.md#0-the-sound-brief)). The bed's breaks and lifts line up with the hook and the reveal.
-- **No captions.** Nothing on screen but the headline, the interface and the character: no scene numbers, section names, timecodes or code-style labels in the corners.
-- **The character.** The brand's mascot as art (an image or an SVG per pose) with simple acting (breathing, a blink, a hop, a lean toward what matters) large in the hook, small in a corner badge during the features, back beside the wordmark at the end. Never a stranger's character, and never one invented for a brand that has its own.
-
-## Feature cards
-
-A run of panels without the hook: each card is one feature (a headline with its accent word and the interface doing it) pushed in by the next on the beat. Ends on the logo card. Good as a 15–25 s vertical.
-
-## Type-led
-
-Lines of type do the telling: one oversized line fills the frame, a word per beat, space for each word held from the start so nothing shifts; between lines the interface proves the line in a single move. Ends on the wordmark. See Paper and ink in [styles](styles.md).
-
-## Sting
-
-One idea in 3–8 seconds: the wordmark builds from the icon, or a shape from the app becomes the logo, then the tagline. Cut to a whole number of bars so it loops.
-
-## Beyond app films
-
-The same engine makes any short video. Start these from `templates/blank` (a dark canvas with full-frame shots, any
-size) or `templates/overlay` (a clear background drawn over footage), and reach for [effects](effects.md).
-
-| Type | Best for | Length · format | Built from |
+| Beat | Picture | Move | Words |
 |---|---|---|---|
-| Title or sting | an intro, outro, logo or channel open | 3–10 s · any | `blank`: one or two shots, `split` + `rise`, one signature effect |
-| Kinetic type | a quote, a manifesto, an announcement | 10–40 s · vertical or square | `blank`: a line per beat, words with `stagger`, joins on bar lines |
-| Explainer | a topic or an idea, often with a voiceover | 30–90 s · landscape or vertical | `blank`: one shot per point, diagrams with `drawPath`, numbers with `countUp`, [voiceover](voiceover.md) |
-| Data video | a stat, a result, a chart | 8–30 s · any | `blank`: `countUp`, bars on `stagger`, lines with `drawPath` |
-| Music video or lyric cut | a track the visuals follow | the track's length · any | `blank`: cuts and hits on the grid from [music](music.md), `shake`, `glitch`, `sweep` on the drops |
-| Photo montage | photos telling a story | 15–60 s · any | `blank`: one photo per shot with `kenBurns`, `dissolve` or `push` joins |
-| Overlay on footage | lower thirds, captions, callouts, end cards on a recording | the footage's length · the footage's format | `overlay`, rendered with `--under footage.mp4` |
+| 1 | a soldier's face in the dark | slow push, light comes up | It starts with six workers. |
+| 9 | through the face into the nest | the camera falls two floors | They dig. / They farm. |
+| 17 | flood, a worker with a larva | drift with the water | When it floods, they carry their young to dry ground. |
+| 25 | the queen, on the braam | quick pull back, settle | Queen Aurelia wants the throne. |
+| 29 | the whole map | straight down into the middle | 45 hexes. Three rivals. |
+| 33, 34, 35 | three castes, one a beat | each lands with a hit | Soldier beats spitters … |
+| 37, 39, 40 | the clash, three crops | hard cuts, shake | none |
+| 41 | the empty throne, music gone | almost still | The throne opens after 48 hours. |
+| 45 | the name | lands on the last hit, holds 4 s | Ant Dominion |
 
-How these differ from an app film:
+**By place.** Social feeds: 1080 × 1920 or 1080 × 1350, understood without sound, the strongest picture in the first second; words and faces between y 288 and 1248 and x 120 and 888 at 1080 × 1920, where no app covers them (`check.mjs` warns only where a button surely lies). YouTube and sites: 1920 × 1080. Square 1440 × 1440 for posts. One film, other formats: `--size 1080x1920` and lay out from `FILM.W` and `V` (true on a vertical frame); check each format.
 
-- **The brief** still comes first ([brief](brief.md)): what the video says, to whom, in which order. Swap "the
-  product's flows" for the points or lines it makes.
-- **Shots.** Each shot is a full-frame layer; `sequence()` shows them in turn and plays the join. One idea per shot,
-  each held long enough to read (the timing rule in [qa](qa.md)).
-- **Footage.** The picture under an overlay is the user's file; the film only draws what goes on top. Preview with
-  `render.mjs stills ... --under footage.mp4`, render with `render.mjs video ... --under footage.mp4 [--under-from s]`,
-  and verify with the same `--under`. The footage's own sound is kept unless `--audio` replaces it.
-- **Facts.** Numbers, quotes and names are the user's or invented for a demo, and the brief says which.
+**App films.** Use the app's real screens and data shapes. One action per beat, a result held 1–2 s, scenes joined by the app's own shapes (a row opens into the window, a card lifts into a sheet). In a story film the interface appears as large real components, each doing one thing.
+
+**Overlays.** Draw only what goes on top; words sit on a plate or a darkened band. Preview with `render.mjs stills … --under footage.mp4`. The footage's sound is kept unless `--audio` replaces it.

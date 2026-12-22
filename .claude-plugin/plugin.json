@@ -1,11 +1,11 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "motion-designer",
-  "version": "1.2.0",
-  "description": "A motion designer for Claude Code: launch films of mobile and desktop apps (the real UI in an iPhone or a laptop window) as deterministic HTML films cut to music on the beat, in a chosen style, with an optional natural voiceover, checked frame by frame and rendered to MP4, a muted loop, a poster and one self-contained HTML.",
+  "version": "2.0.0",
+  "description": "A motion designer for Claude Code: launch films, trailers, titles, explainers and covers made from code, action films in 3D with Blender, with pictures from ChatGPT or Gemini, an original score, every frame checked by a program, and MP4 out of nothing but Chrome, Node and Python.",
   "author": {
-    "name": "kaventro",
-    "email": "301901286+kaventro@users.noreply.github.com"
+    "name": "og-response",
+    "email": "301901286+og-response@users.noreply.github.com"
   },
   "license": "MIT",
   "keywords": ["video", "motion-designer", "launch-film", "promo", "motion-design", "music", "beat-sync", "voiceover", "ios", "macos", "desktop", "app-marketing"]

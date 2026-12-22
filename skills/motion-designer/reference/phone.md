@@ -40,7 +40,7 @@ When the story leaves the app (a widget, a notification, the icon), build a Home
 
 ## Endings
 
-- **Close onto the icon**: `rect` morphs `FULL → icon rect` while the camera brings the icon's centre to the stage centre at its final pixel size, `edge` and `buttons` shrink to 0, and the icon art opens inside as a circle clip. Then the icon can become the brand dot, and the dot returns to the wordmark for the loop.
+- **Close onto the icon**: `rect` morphs `FULL → icon rect` while the camera brings the icon's centre to the stage centre at its final pixel size, `edge` and `buttons` shrink to 0, and the icon art opens inside as a circle clip. The name lands beside it; hold two seconds.
 - **Pull back**: the camera eases out to the whole phone beside the wordmark and slogan.
 
 ## Don'ts

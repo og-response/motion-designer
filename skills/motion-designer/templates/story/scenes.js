@@ -2,7 +2,7 @@ film({ W: 1920, H: 1080, BPM: 120, BEATS: 48 });
 
 const APP = { name: "Appname", url: "appname.app", cta: "Get Appname", line: "Plan less. *Do more.*", facts: ["iPhone and Mac", "works offline", "no account needed"] };
 const TASKS = [["Design review", "10:00"], ["Call with Lena", "12:30"], ["Gym", "18:00"], ["Plan the week", "20:00"]];
-const WEEK = [["MON", 0.45], ["TUE", 0.72], ["WED", 0.55], ["THU", 0.92], ["FRI", 0.66], ["SAT", 0.28], ["SUN", 0.4]];
+const WEEK = [["Mon", 0.45], ["Tue", 0.72], ["Wed", 0.55], ["Thu", 0.92], ["Fri", 0.66], ["Sat", 0.28], ["Sun", 0.4]];
 const HOME = { x: 1470, y: 968 };
 const LEFT = { x: 40, y: 84, w: 620, h: 920 };
 const RIGHT = { x: 680, y: 84, w: 1200, h: 920 };
@@ -30,7 +30,7 @@ function build(stage) {
     <div class="abs row" style="left:36px;top:${150 + i * 132}px;width:1008px;height:104px;gap:26px;border-top:${i ? "1px solid var(--hair)" : "0"}">
       <div style="position:relative;width:30px;height:30px">${check("chk" + i)}</div>
       <div class="abs" style="left:60px;top:28px"><div class="mask" style="position:relative"><span class="t" style="font-size:38px;font-weight:600">${name}</span><div class="abs" data-k="strike${i}" style="left:0;top:25px;height:3px;width:100%;background:var(--ink3);transform-origin:0 50%;transform:scaleX(0)"></div></div></div>
-      <span class="abs kit-mono" style="right:10px;top:38px;font-size:24px">${time}</span></div>`).join("");
+      <span class="abs kit-mono" style="right:10px;top:38px;font-size:30px">${time}</span></div>`).join("");
   const phoneRows = TASKS.map(([name, time], i) => `<div class="abs row" style="left:22px;top:${150 + i * 74}px;width:300px;height:60px;border-radius:16px;background:#fff;gap:12px;padding:0 16px">
       <span style="width:20px;height:20px;border-radius:6px;border:2px solid var(--hair2)"></span><span class="t" style="font-size:19px;font-weight:600">${name}</span><span class="t kit-mono" style="margin-left:auto;font-size:15px">${time}</span></div>`).join("");
 
@@ -40,7 +40,7 @@ function build(stage) {
       <div class="abs" style="left:150px;top:360px">${headline("h2", "Three calendars.", { size: 116 })}</div>
       <div class="abs" style="left:150px;top:510px">${headline("h3", "Zero *plan.*", { size: 116 })}</div>
       <div class="abs" style="left:150px;top:380px">${headline("meet", "Meet *Appname.*", { size: 116 })}</div>
-      <div class="abs" data-k="phone" style="left:1250px;top:170px;width:364px;height:760px;border-radius:60px;background:#1B1A17;box-shadow:0 30px 60px rgba(23,21,15,.18)">
+      <div class="abs" data-k="phone" data-ui style="left:1250px;top:170px;width:364px;height:760px;border-radius:60px;background:#1B1A17;box-shadow:0 30px 60px rgba(23,21,15,.18)">
         <div class="abs" style="left:12px;top:12px;width:340px;height:736px;border-radius:48px;background:var(--bg);overflow:hidden">
           <div class="abs" style="left:112px;top:12px;width:96px;height:28px;border-radius:14px;background:#1B1A17"></div>
           <div class="abs t" style="left:24px;top:78px;font-size:34px;font-weight:700;letter-spacing:-.02em">Today</div>${phoneRows}
@@ -49,22 +49,22 @@ function build(stage) {
       ${panel("f1L", LEFT, "var(--panel)", `<div class="abs" style="left:40px;top:100px">${headline("f1h", "Your day,\nin *one list.*", { size: 78 })}</div>`)}
       ${panel("f1R", RIGHT, "var(--panel)", `${card("f1c", { x: 60, y: 100, w: 1080, h: 720 }, `
         <div class="abs t" style="left:36px;top:40px;font-size:40px;font-weight:700;letter-spacing:-.02em">Today</div>
-        <div class="abs kit-mono mask" style="right:36px;top:52px;width:220px;height:28px;text-align:right"><div data-k="doneRoll" class="abs" style="right:0;top:0;width:220px;height:28px"></div></div>${rows}`)}`)}`)}
+        <div class="abs kit-mono mask" style="right:36px;top:46px;width:220px;height:36px;text-align:right"><div data-k="doneRoll" class="abs" style="right:0;top:0;width:220px;height:36px"></div></div>${rows}`)}`)}`)}
     ${scene("f2", "var(--field2)", `
       ${panel("f2L", LEFT, "var(--panel)", `<div class="abs" style="left:40px;top:100px">${headline("f2h", "Twenty-five\nminutes.\n*Nothing else.*", { size: 78 })}</div>`)}
       ${panel("f2R", RIGHT, "var(--panel)", `
         ${card("f2c", { x: 60, y: 100, w: 540, h: 720 }, `<div class="abs" style="left:60px;top:100px;width:420px;height:420px">${ring("focusRing", 420)}
           <div class="abs center" data-k="focusTime" style="left:0;top:0;width:420px;height:420px;font-size:92px;font-weight:700;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap"></div></div>
-          <div class="abs kit-mono" style="left:0;width:540px;top:590px;text-align:center;font-size:22px">DEEP WORK · DESIGN REVIEW</div>`)}
+          <div class="abs kit-mono" style="left:0;width:540px;top:590px;text-align:center;font-size:29px">Design review</div>`)}
         ${card("f2d", { x: 630, y: 100, w: 510, h: 200 }, `<div class="abs t" style="left:34px;top:56px;font-size:34px;font-weight:600">Do not disturb</div>
-          <div class="abs kit-mono" style="left:34px;top:108px;font-size:20px">UNTIL 10:25</div><div class="abs" style="right:34px;top:80px;width:64px;height:38px">${toggle("dnd")}</div>`)}
-        ${card("f2e", { x: 630, y: 330, w: 510, h: 490 }, `<div class="abs kit-mono" style="left:34px;top:34px;font-size:20px">HELD FOR LATER</div>
+          <div class="abs kit-mono" style="left:34px;top:106px;font-size:29px">until 10:25</div><div class="abs" style="right:34px;top:80px;width:64px;height:38px">${toggle("dnd")}</div>`)}
+        ${card("f2e", { x: 630, y: 330, w: 510, h: 490 }, `<div class="abs kit-mono" style="left:34px;top:34px;font-size:29px">Held for later</div>
           <div class="abs mask" style="left:34px;top:82px;width:300px;height:130px"><div data-k="heldRoll" class="abs" style="left:0;top:0;width:300px;height:130px"></div></div>
           <div class="abs t" style="left:36px;top:230px;font-size:30px;color:var(--ink2)">notifications,<br>until you're done</div>`)}`)}`)}
     ${scene("f3", "var(--field3)", `
       ${panel("f3L", LEFT, "var(--panel)", `<div class="abs" style="left:40px;top:100px">${headline("f3h", "Your week,\n*adding up.*", { size: 78 })}</div>`)}
       ${panel("f3R", RIGHT, "var(--panel)", `${card("f3c", { x: 60, y: 100, w: 1080, h: 720 }, `
-        <div class="abs kit-mono" style="left:40px;top:40px;font-size:20px">THIS WEEK</div>
+        <div class="abs kit-mono" style="left:40px;top:40px;font-size:29px">This week</div>
         <div class="abs mask" style="left:40px;top:76px;width:500px;height:110px"><div data-k="weekRoll" class="abs" style="left:0;top:0;width:500px;height:110px"></div></div>
         <div class="abs" style="left:218px;top:290px;width:650px;height:360px">${bars("wk", WEEK.map(([d]) => d))}</div>`)}`)}`)}
     ${scene("endScene", "var(--bg)", `
@@ -76,12 +76,12 @@ function build(stage) {
       <div class="abs row" style="left:0;top:690px;width:1920px;justify-content:center;gap:34px">
         <div class="center" data-k="cta" style="height:78px;padding:0 44px;border-radius:39px;background:var(--accent);color:#fff;font-size:30px;font-weight:700">${APP.cta}</div>
         <div class="row" style="font-family:var(--mono);font-size:34px;min-width:260px">${[...APP.url].map((ch, i) => `<span data-k="url${i}">${ch}</span>`).join("")}</div></div>
-      <div class="abs kit-mono" data-k="facts" style="left:0;top:940px;width:1920px;text-align:center;font-size:22px">${APP.facts.join("&nbsp;&nbsp;·&nbsp;&nbsp;")}</div>`)}
+      <div class="abs kit-mono" data-k="facts" style="left:0;top:940px;width:1920px;text-align:center;font-size:30px;line-height:40px">${APP.facts.join("&nbsp;&nbsp;·&nbsp;&nbsp;")}</div>`)}
     <div class="abs" data-k="badge" style="left:${LEFT.x + 40}px;top:${LEFT.y + LEFT.h - 190}px;width:150px;height:150px;border-radius:50%;background:#fff;border:5px solid var(--accent);overflow:hidden">
       <div class="abs" style="left:-6px;top:6px;width:162px;height:170px">${pebble("bd", false)}</div></div>
     ${character("hero", pebble("hr"), 420, 441)}`;
   collect(stage);
-  K.done = roller($.doneRoll, "font-family:var(--mono);font-size:22px;color:var(--ink3);right:0;left:auto");
+  K.done = roller($.doneRoll, "font-size:30px;font-weight:600;color:var(--ink2);right:0;left:auto");
   K.held = roller($.heldRoll, "font-size:110px;font-weight:700;letter-spacing:-.04em");
   K.week = roller($.weekRoll, "font-size:92px;font-weight:700;letter-spacing:-.04em");
   const iconBox = $.icon.getBoundingClientRect(), stageBox = stage.getBoundingClientRect(), k = FILM.W / stageBox.width;
@@ -142,7 +142,7 @@ function apply(t) {
     checkAt("chk" + i, t, at);
     setT($["strike" + i], `scaleX(${prog(t, at + 0.08, 0.3, E.out).toFixed(4)})`);
   });
-  roll(K.done, t, [{ t: K.f1 + 0.5, v: "0 OF 4 DONE" }, { t: B(15), v: "1 OF 4 DONE" }, { t: B(16), v: "2 OF 4 DONE" }, { t: B(17), v: "3 OF 4 DONE" }]);
+  roll(K.done, t, [{ t: K.f1 + 0.5, v: "0 of 4 done" }, { t: B(15), v: "1 of 4 done" }, { t: B(16), v: "2 of 4 done" }, { t: B(17), v: "3 of 4 done" }]);
 
   sceneAt("f2", t, K.f2, K.f3 + 0.6);
   driftAt($.f2L, t, K.f2);

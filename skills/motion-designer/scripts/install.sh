@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Run this only after the user said yes to this tool in chat; --dry-run shows the command without running it.
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 home="${MOTION_DESIGNER_HOME:-$HOME/.cache/motion-designer}"
 what="${1:?usage: install.sh <tool> [--dry-run]}"
@@ -41,14 +42,10 @@ case "$what" in
   chrome)
     has npx || { echo "npx comes with Node; install node first (install.sh node)." >&2; exit 1; }
     run "npx -y @puppeteer/browsers install chrome-headless-shell@stable --path '$home/browsers'" ;;
-  ffmpeg | ffprobe) pkg ffmpeg ffmpeg ffmpeg ffmpeg ;;
   python3) pkg python python3 python3 python ;;
   uv)
     if [ "$(uname -s)" = Darwin ] && has brew; then run "brew install uv"
     else run "curl -LsSf https://astral.sh/uv/install.sh | sh"; fi ;;
-  pillow)
-    if has uv; then echo "uv fetches Pillow by itself the first time a contact sheet is made; nothing to install."
-    else run "python3 -m pip install --user pillow"; fi ;;
   chatterbox)
     has uv || { echo "Chatterbox's environment is built with uv; install it first (install.sh uv)." >&2; exit 1; }
     run "bash '$here/setup_tts.sh'" ;;
@@ -58,6 +55,7 @@ case "$what" in
   acestep)
     has uv || { echo "ACE-Step's environment is built with uv; install it first (install.sh uv)." >&2; exit 1; }
     run "bash '$here/setup_music.sh'" ;;
+  blender) pkg "--cask blender" blender blender blender ;;
   swift) run "xcode-select --install" ;;
   say) echo "say ships with macOS; on other systems use --backend chatterbox or kokoro." ;;
   *) echo "unknown tool: $what" >&2; exit 2 ;;

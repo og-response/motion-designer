@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import wave
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,12 +37,7 @@ def find_chrome():
 
 
 CHROME = find_chrome()
-HAVE_FFMPEG = bool(shutil.which("ffmpeg") and shutil.which("ffprobe"))
-HAVE_BROWSER = bool(CHROME) and HAVE_FFMPEG
-try:
-    from PIL import Image, ImageChops, ImageStat
-except ImportError:
-    Image = None
+HAVE_BROWSER = bool(CHROME)
 
 
 def new_film(name, kind="mobile"):
@@ -64,18 +60,70 @@ try {{ console.log(JSON.stringify(await page.evaluate({json.dumps(expression)}))
 
 
 def probe(path):
-    out = run("ffprobe", "-v", "error", "-count_frames", "-show_entries",
-              "stream=codec_type,codec_name,width,height,pix_fmt,nb_read_frames,duration", "-of", "json", path).stdout
-    return {s["codec_type"]: s for s in json.loads(out)["streams"]}
+    """{"video": {...}, "audio": {...}} of an MP4, read by the skill's own reader."""
+    return json.loads(run("node", SCRIPTS / "render.mjs", "probe", path, "--json").stdout)
 
 
-def mean_diff(a, b):
-    with Image.open(a) as x, Image.open(b) as y:
-        return sum(ImageStat.Stat(ImageChops.difference(x.convert("RGB"), y.convert("RGB"))).mean) / 3
+def pixel(path, x, y):
+    """One pixel of an 8-bit PNG, unpacked with the standard library."""
+    data, at, idat = Path(path).read_bytes(), 8, b""
+    while at < len(data):
+        n, kind = int.from_bytes(data[at:at + 4], "big"), data[at + 4:at + 8]
+        if kind == b"IHDR":
+            w, colour = int.from_bytes(data[at + 8:at + 12], "big"), data[at + 17]
+        if kind == b"IDAT":
+            idat += data[at + 8:at + 8 + n]
+        at += n + 12
+    c = {2: 3, 6: 4}[colour]
+    raw, last = zlib.decompress(idat), bytearray(w * c)
+    for r in range(y + 1):
+        o = r * (w * c + 1)
+        kind, line = raw[o], bytearray(raw[o + 1:o + 1 + w * c])
+        for i in range(w * c):
+            left, up, diag = line[i - c] if i >= c else 0, last[i], last[i - c] if i >= c else 0
+            p = left + up - diag
+            near = min((abs(p - left), 0, left), (abs(p - up), 1, up), (abs(p - diag), 2, diag))[2]
+            line[i] = (line[i] + [0, left, up, (left + up) // 2, near][kind]) & 255
+        last = line
+    return tuple(last[x * c:x * c + 3])
+
+
+def write_png(path, w, h, colour):
+    """colour(x, y) -> (r, g, b)"""
+    raw = b"".join(b"\0" + bytes(v for x in range(w) for v in colour(x, y)) for y in range(h))
+    part = lambda kind, data: len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", w.to_bytes(4, "big") + h.to_bytes(4, "big") + b"\x08\x02\0\0\0") + part(b"IDAT", zlib.compress(raw)) + part(b"IEND", b""))
+
+
+def png_size(path):
+    head = Path(path).read_bytes()[:24]
+    assert head[1:4] == b"PNG", path
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def write_wav(path, x, rate=44100, channels=2):
+    pcm = array.array("h", (int(max(-1, min(1, v)) * 32767) for v in x for _ in range(channels)))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(channels)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm.tobytes())
 
 
 def tone(path, seconds):
-    run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=frequency=220:duration={seconds}", "-c:a", "aac", path)
+    write_wav(path, [0.12 * math.sin(2 * math.pi * 220 * i / 44100) for i in range(round(seconds * 44100))])
+
+
+def hiss(path, seconds):
+    rnd, low, x = random.Random(3), 0.0, []
+    for _ in range(round(seconds * 44100)):
+        low = 0.97 * low + 0.03 * rnd.uniform(-1, 1)
+        x.append(2 * low)
+    write_wav(path, x)
+
+
+def lufs(path):
+    return float(run("node", SCRIPTS / "audio.mjs", "lufs", path).stdout.split()[0])
 
 
 BPM, OFFSET, SR, BARS = 124.0, 0.37, 22050, 24
@@ -139,6 +187,9 @@ class Skills(unittest.TestCase):
         for path in skills:
             meta, body = self.frontmatter(path)
             self.assertEqual(meta["name"], path.parent.name)
+            for line in path.read_text().split("---\n", 2)[1].splitlines():
+                value = line.partition(": ")[2]
+                self.assertTrue(value.startswith('"') or ": " not in value, f"not valid YAML, quote it: {line[:60]}")
             self.assertGreater(len(meta["description"]), 200, path)
             self.assertLessEqual(len(meta["description"]) + len(meta.get("when_to_use", "")), 1536, path)
             self.assertLess(len(body.splitlines()), 500, path)
@@ -168,17 +219,18 @@ class Skills(unittest.TestCase):
         self.assertIn("Validation passed", run("claude", "plugin", "validate", ROOT, "--strict").stdout)
 
 
-@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+, Chrome and ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class Film(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
         cls.dir = new_film("film")
         cls.page = cls.dir / "src/index.html"
-        tone(cls.dir / "audio/edit.m4a", 12)
+        tone(cls.dir / "audio/edit.wav", 12)
+        run("node", SCRIPTS / "audio.mjs", "convert", cls.dir / "audio/edit.wav", cls.dir / "audio/edit.m4a")
 
     def test_new_film_lays_out_a_project(self):
-        for name in ["index.html", "film.css", "assets.js", "core.js", "device.js", "scenes.js", "main.js"]:
+        for name in ["index.html", "film.css", "assets.js", "core.js", "fx.js", "look.js", "device.js", "scenes.js", "main.js"]:
             self.assertTrue((self.dir / "src" / name).is_file(), name)
         for name in ["audio", "out", "dist"]:
             self.assertTrue((self.dir / name).is_dir(), name)
@@ -192,21 +244,26 @@ class Film(unittest.TestCase):
     def test_template_passes_every_check(self):
         p = check(self.page)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(p.stdout.count("PASS"), 4, p.stdout)
+        self.assertEqual(p.stdout.count("PASS"), 5, p.stdout)
 
     def test_video_has_every_frame_the_sound_and_the_same_picture_as_a_still(self):
         out = self.dir / "out/second.mp4"
         run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--audio", self.dir / "audio/edit.m4a", "--from", 0, "--to", 1)
         s = probe(out)
-        self.assertEqual((s["video"]["codec_name"], s["video"]["pix_fmt"]), ("h264", "yuv420p"))
-        self.assertEqual((s["video"]["width"], s["video"]["height"], int(s["video"]["nb_read_frames"])), (1440, 1440, 60))
-        self.assertAlmostEqual(float(s["audio"]["duration"]), 1.0, delta=0.05)
-        if Image is None:
-            self.skipTest("the picture comparison needs Pillow")
-        frame = self.dir / "out/frame30.png"
-        run("ffmpeg", "-v", "error", "-y", "-i", out, "-vf", r"select=eq(n\,30)", "-frames:v", 1, frame)
-        run("node", SCRIPTS / "render.mjs", "stills", self.page, self.dir / "out/stills", "0.5")
-        self.assertLess(mean_diff(frame, self.dir / "out/stills/t0.500.png"), 2.0)
+        self.assertTrue(s["video"]["codec"].startswith("avc1"), s)
+        self.assertEqual((s["video"]["width"], s["video"]["height"], s["video"]["frames"]), (1440, 1440, 60))
+        self.assertAlmostEqual(s["audio"]["seconds"], 1.0, delta=0.001)
+        self.assertGreater(self.likeness(out, 0.5), 32)
+
+    def likeness(self, out, t, **options):
+        """PSNR in dB between the rendered file and the film at t, by Chrome's decoder."""
+        code = f"""
+import {{ studio }} from {json.dumps(str(SCRIPTS / 'render.mjs'))};
+const {{ page }} = await studio({json.dumps(str(self.page))}, {json.dumps(options)});
+try {{ console.log((await page.evaluate(`STUDIO.against("file://{out}", [{t}], {json.dumps(options)})`)).psnr[0]); }} finally {{ await page.close(); }}
+process.exit(0);
+"""
+        return float(node_eval(code).stdout.strip().splitlines()[-1])
 
     def test_verify_compares_a_render_with_the_film(self):
         out = self.dir / "out/part.mp4"
@@ -215,14 +272,13 @@ class Film(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertRegex(p.stdout, r"FAIL  frames 60 \(film \d+\)")
         self.assertIn("PASS  size 1440x1440", p.stdout)
-        self.assertRegex(p.stdout, r"PASS  frame 30 matches a still of 0\.500s")
-        self.assertIn("info  with audio", p.stdout)
+        self.assertIn("info  with sound", p.stdout)
 
     def test_supersampled_video_keeps_the_film_size(self):
         out = self.dir / "out/scaled.mp4"
         run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--scale", 2, "--from", 0.5, "--to", 0.7)
         v = probe(out)["video"]
-        self.assertEqual((v["width"], v["height"], int(v["nb_read_frames"])), (1440, 1440, 12))
+        self.assertEqual((v["width"], v["height"], v["frames"]), (1440, 1440, 12))
 
     def test_a_chrome_slow_to_quit_does_not_fail_the_render(self):
         fake = TMP / "slow-chrome" / Path(CHROME).name
@@ -245,36 +301,35 @@ wait $chrome
         for profile in profiles:
             self.assertFalse(Path(profile).exists(), f"left behind: {profile}")
 
-    @unittest.skipUnless(Image, "needs Pillow")
     def test_contact_sheet(self):
         out = self.dir / "out/sheet.png"
         run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 1, 0.5)
-        self.assertEqual(len(list((self.dir / "out/sheet").glob("t*.png"))), 3)
-        with Image.open(out) as sheet:
-            self.assertEqual(sheet.size, (6 * 308, 326))
+        self.assertEqual(png_size(out), (3 * 306, 322))
 
     def test_phone_sheet_shows_frames_at_phone_width_on_one_readable_page(self):
         out = self.dir / "out/phone.png"
         run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 1, 0.5, "--phone")
-        with Image.open(out) as sheet:
-            self.assertEqual(sheet.size, (4 * 368, 360 + 26))
+        self.assertEqual(png_size(out), (3 * 366, 360 + 22))
+
+    def test_a_sheet_leaves_out_frames_that_look_like_the_one_before(self):
+        printed = run("node", SCRIPTS / "render.mjs", "sheet", self.page, self.dir / "out/fresh.png", 0, 14, 0.25, "--fresh", 3).stdout
+        kept, left = map(int, re.search(r"(\d+) tiles; (\d+) left out", printed).groups())
+        self.assertEqual(kept + left, 57)
+        self.assertGreater(left, 20, printed)
 
     def test_motion_blur_averages_subframes_the_same_in_video_and_stills(self):
         out = self.dir / "out/blur.mp4"
         run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--from", 0, "--to", 0.2, "--blur", 4)
         v = probe(out)["video"]
-        self.assertEqual((v["width"], v["height"], int(v["nb_read_frames"])), (1440, 1440, 12))
-        frame = self.dir / "out/blur6.png"
-        run("ffmpeg", "-v", "error", "-y", "-i", out, "-vf", r"select=eq(n\,6)", "-frames:v", 1, frame)
-        run("node", SCRIPTS / "render.mjs", "stills", self.page, self.dir / "out/blurred", "0.1", "--blur", 4)
-        self.assertLess(mean_diff(frame, self.dir / "out/blurred/t0.100.png"), 2.0)
+        self.assertEqual((v["width"], v["height"], v["frames"]), (1440, 1440, 12))
+        self.assertGreater(self.likeness(out, 0.1, blur=4), 32)
 
     def test_long_contact_sheet_comes_in_pages(self):
         out = self.dir / "out/long.png"
-        printed = run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 2.5, 0.1).stdout.split()
-        self.assertEqual([p.rsplit("/", 1)[1] for p in printed], ["long-1.png", "long-2.png"])
-        with Image.open(self.dir / "out/long-1.png") as page:
-            self.assertEqual(page.size, (6 * 308, 4 * 326))
+        printed = run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 2.5, 0.1).stdout
+        self.assertEqual(re.findall(r"long-\d\.png", printed), ["long-1.png", "long-2.png"])
+        self.assertEqual(png_size(self.dir / "out/long-1.png"), (5 * 306, 4 * 322))
+        self.assertIn("tokens to look at", printed)
 
     def test_single_file_is_self_contained_and_identical(self):
         dist = self.dir / "dist/film.html"
@@ -284,14 +339,14 @@ wait $chrome
         self.assertNotRegex(html, r'<script src=|<link rel="stylesheet"')
         p = check(self.page, "--dist", dist)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("matches the sources pixel for pixel", p.stdout)
+        self.assertIn("matches the sources", p.stdout)
         silent = self.dir / "dist/film-silent.html"
         run(sys.executable, SCRIPTS / "build_single.py", self.page, silent, "--no-audio")
         self.assertNotIn("data:audio", silent.read_text())
-        self.assertIn('<audio id="music" src=""', silent.read_text())
+        self.assertIn('<source src="">', silent.read_text())
 
 
-@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+, Chrome and ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class DesktopFilm(unittest.TestCase):
 
     @classmethod
@@ -302,13 +357,13 @@ class DesktopFilm(unittest.TestCase):
     def test_passes_every_check(self):
         p = check(self.page)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(p.stdout.count("PASS"), 4, p.stdout)
+        self.assertEqual(p.stdout.count("PASS"), 5, p.stdout)
 
     def test_renders_a_second(self):
         out = self.dir / "out/second.mp4"
-        run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--from", 9.5, "--to", 10.5, "--deband")
+        run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--from", 9.5, "--to", 10.5)
         v = probe(out)["video"]
-        self.assertEqual((v["width"], v["height"], int(v["nb_read_frames"])), (1440, 1440, 60))
+        self.assertEqual((v["width"], v["height"], v["frames"]), (1440, 1440, 60))
 
     def test_the_story_reaches_every_scene(self):
         got = page_eval(self.page, """(async () => {
@@ -325,35 +380,229 @@ class DesktopFilm(unittest.TestCase):
         self.assertEqual(laptop[4], "none", "the open lid has no transform, so it stays crisp")
 
 
-@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+, Chrome and ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class AnyVideo(unittest.TestCase):
 
-    def test_blank_template_with_every_join_and_effect_passes_every_check(self):
-        p = check(new_film("blank", "blank") / "src/index.html")
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(p.stdout.count("PASS"), 4, p.stdout)
+    def test_the_starter_passes_wide_and_vertical(self):
+        page = new_film("blank", "blank") / "src/index.html"
+        for size in [[], ["--size", "1080x1920"]]:
+            p = check(page, *size)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(p.stdout.count("PASS"), 4, p.stdout)
+            self.assertNotIn("WARN", p.stdout)
+
+    def test_every_join_and_effect_is_a_function_of_time(self):
+        folder = new_film("effects", "blank")
+        for name in ["scenes.js", "film.css"]:
+            shutil.copy(ROOT / "tests/effects" / name, folder / "src" / name)
+        p = check(folder / "src/index.html")
+        for passed in ["draw without an error", "whatever order", "the loop closes"]:
+            self.assertRegex(p.stdout, f"PASS .*{passed}")
+
+    def test_planes_dust_and_the_finish_draw_and_a_bare_edge_is_refused(self):
+        folder = new_film("planes", "blank")
+        page = folder / "src/index.html"
+        scenes = """film({ W: 640, H: 360, FPS: 30, BPM: 120, BEATS: 4, loop: false });
+const DOT = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><rect width="16" height="9" fill="#26a"/></svg>');
+function build(stage) { stage.innerHTML = plane("far", DOT, { bleed: 1.1 }) + motesLayer("air"); collect(stage); }
+function apply(t) { planes({ far: 1 }, { x: MOVE * t, s: 1 }); motes($.air, t, { n: 20 }); }
+function post(t) { return blend({ grain: 0.05 }, { black: prog(t, 1.5, 0.3) }); }
+"""
+        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "10"))
+        p = check(page, "--quick")
+        self.assertNotIn("Error", p.stdout + p.stderr)
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out", "0.5,1.9")
+        self.assertGreater(sum(pixel(folder / "out/t0.500.png", 320, 180)), 200)
+        self.assertLess(sum(pixel(folder / "out/t1.900.png", 320, 180)), 12)
+        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "90"))
+        self.assertIn("give it a bleed of", check(page).stdout)
+
+    def test_motion_blur_never_mixes_two_shots(self):
+        folder = new_film("cutblur", "blank")
+        page = folder / "src/index.html"
+        (folder / "src/scenes.js").write_text("""film({ W: 640, H: 360, BPM: 120, BEATS: 4, loop: false });
+function build(stage) { stage.innerHTML = '<div data-k="a" style="position:absolute;inset:0;background:#d02020"></div><div data-k="b" style="position:absolute;inset:0;background:#2020d0"></div>'; collect(stage); }
+function apply(t) { show($.b, t >= B(2) - 1e-6 && t < 1.003); }
+""")
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out", "0.48333333,0.5,1.0,1.01666667", "--blur", 8)
+        red, blue = (208, 32, 32), (32, 32, 208)
+        for name, colour in [("t0.483", red), ("t0.500", blue), ("t1.000", blue), ("t1.017", red)]:
+            got = pixel(folder / f"out/{name}.png", 320, 180)
+            self.assertLess(sum(abs(x - y) for x, y in zip(got, colour)), 12, (name, got))
+
+    def test_grain_does_not_blow_up_the_file(self):
+        folder = new_film("grain", "blank")
+        page = folder / "src/index.html"
+        (folder / "src/scenes.js").write_text("""film({ W: 1280, H: 720, BPM: 120, BEATS: 6, loop: false });
+function build(stage) { stage.innerHTML = '<div style="width:1280px;height:720px;background:linear-gradient(90deg,#123,#c84)"></div>'; }
+function apply() {}
+function post() { return { grain: 0.1 }; }
+""")
+        run("node", SCRIPTS / "render.mjs", "video", page, folder / "out/a.mp4")
+        self.assertLess(probe(folder / "out/a.mp4")["video"]["kbps"], 1280 * 720 * 60 * 0.13 / 1000 * 1.35)
+
+    def test_verify_knows_a_final_render_by_itself(self):
+        folder = new_film("final", "blank")
+        page, out = folder / "src/index.html", folder / "out/f.mp4"
+        (folder / "src/scenes.js").write_text("""film({ W: 960, H: 540, BPM: 120, BEATS: 2, loop: false });
+function build(stage) { stage.innerHTML = '<div data-k="b" style="position:absolute;left:0;top:0;width:200px;height:540px;background:repeating-linear-gradient(90deg,#fff 0 20px,#111 20px 40px)"></div>'; collect(stage); }
+function apply(t) { setT($.b, `translateX(${(t * 760).toFixed(2)}px)`); }
+""")
+        run("node", SCRIPTS / "render.mjs", "video", page, out, "--final")
+        for more in ([], ["--final"]):
+            self.assertNotIn("FAIL", run("node", SCRIPTS / "render.mjs", "verify", page, out, *more).stdout)
+
+    def test_takes_the_sound_off_and_puts_another_on_without_rendering(self):
+        folder = new_film("sound", "blank")
+        page, out = folder / "src/index.html", folder / "out"
+        tone(folder / "audio/a.wav", 1), tone(folder / "audio/b.wav", 3)
+        run("node", SCRIPTS / "render.mjs", "video", page, out / "a.mp4", "--to", 1, "--audio", folder / "audio/a.wav")
+        run("node", SCRIPTS / "render.mjs", "mute", out / "a.mp4", out / "mute.mp4")
+        self.assertNotIn("audio", probe(out / "mute.mp4"))
+        run("node", SCRIPTS / "render.mjs", "mux", out / "mute.mp4", folder / "audio/b.wav", out / "b.mp4")
+        s = probe(out / "b.mp4")
+        self.assertEqual(s["video"]["frames"], 60)
+        self.assertAlmostEqual(s["audio"]["seconds"], 1, delta=0.05)
+
+    def test_a_cover_comes_with_its_feed_sizes(self):
+        folder = new_film("cover", "cover")
+        run("node", SCRIPTS / "render.mjs", "cover", folder / "src/index.html", folder / "out/cover.png")
+        self.assertEqual(png_size(folder / "out/cover.png"), (1280, 720))
+        self.assertEqual(png_size(folder / "out/cover-feed.png")[0], 616)
+        self.assertGreater((folder / "out/cover.jpg").stat().st_size, 5000)
 
     def test_overlay_is_drawn_over_the_footage(self):
         folder = new_film("overlay", "overlay")
         page = folder / "src/index.html"
         self.assertEqual(check(page).returncode, 0)
         footage = folder / "footage.mp4"
-        run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2060c0:s=640x360:r=30:d=3", "-f", "lavfi",
-            "-i", "sine=f=330:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", footage)
+        plain = new_film("footage", "blank")
+        (plain / "src/scenes.js").write_text("""film({ W: 640, H: 360, FPS: 30, BPM: 120, BEATS: 6 });
+function build(stage) { stage.innerHTML = '<div style="width:640px;height:360px;background:#2060c0"></div>'; }
+function apply() {}
+""")
+        tone(plain / "audio/edit.wav", 3)
+        run("node", SCRIPTS / "render.mjs", "video", plain / "src/index.html", footage, "--audio", plain / "audio/edit.wav")
         out = folder / "out/over.mp4"
         run("node", SCRIPTS / "render.mjs", "video", page, out, "--under", footage, "--from", 2, "--to", 2.5)
         s = probe(out)
-        self.assertEqual((s["video"]["width"], s["video"]["height"], int(s["video"]["nb_read_frames"])), (1920, 1080, 30))
+        self.assertEqual((s["video"]["width"], s["video"]["height"], s["video"]["frames"]), (1920, 1080, 30))
         self.assertIn("audio", s)
         run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", "2.2", "--under", footage)
-        if Image is None:
-            self.skipTest("the colour check needs Pillow")
-        with Image.open(folder / "out/st/t2.200.png") as im:
-            r, g, b = im.convert("RGB").getpixel((1800, 60))
-            self.assertLess(abs(r - 32) + abs(g - 96) + abs(b - 192), 24, (r, g, b))
+        r, g, b = pixel(folder / "out/st/t2.200.png", 1800, 60)
+        self.assertLess(abs(r - 32) + abs(g - 96) + abs(b - 192), 24, (r, g, b))
 
 
-@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+, Chrome and ffmpeg")
+def find_blender():
+    if not shutil.which("node"):
+        return ""
+    return node_eval(f"import {{ findBlender }} from {json.dumps(str(SCRIPTS / 'blender.mjs'))}; console.log(findBlender() || '')").stdout.strip()
+
+
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
+class ShotFrames(unittest.TestCase):
+    """Frames of shots that were rendered elsewhere: the cut, the check and the page that plays them."""
+
+    def film(self, name):
+        folder = new_film(name, "blender")
+        scenes = folder / "src/scenes.js"
+        text = scenes.read_text().replace('"size": [1920, 1080]', '"size": [320, 180]').replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["a", 1], ["b", 1, 5]]')
+        scenes.write_text(re.sub(r"function build[\s\S]*", """function build(stage) { stage.innerHTML = cutLayer(); collect(stage); }
+function apply(t) { showCut($.cut, t, CUT); }
+""", text))
+        return folder
+
+    def frames(self, folder, kind, shot, numbers, colour):
+        (folder / kind).mkdir(exist_ok=True)
+        for f in numbers:
+            write_png(folder / kind / f"{shot}_{f:04d}.png", 320, 180, lambda x, y: colour(f, x, y))
+
+    def test_check_names_what_is_missing_broken_or_odd(self):
+        folder = self.film("frames-check")
+        p = run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("a: 0 of 12 frames", p.stdout)
+        self.assertIn("(5, 6, 7", p.stdout)  # b is used from its fifth frame on
+        self.frames(folder, "frames", "a", range(12), lambda f, x, y: (240, 240, 240) if f == 6 and x < 60 and y < 60 else (60 + 4 * f, 60, 90))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (90, 60 + 4 * f, 60))
+        p = run("node", SCRIPTS / "blender.mjs", "check", folder)
+        self.assertRegex(p.stdout, r"WARN  a: frames unlike both neighbours: 6 at \d+,\d+\.")
+        self.assertNotIn("WARN  b", p.stdout)
+        self.assertIn("all 24 frames of the film are there", p.stdout)
+        (folder / "frames/b_0009.png").write_bytes(b"cut short")
+        p = run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("broken: 9", p.stdout)
+
+    def test_the_page_plays_each_frame_and_drafts_until_they_are_rendered(self):
+        folder = self.film("frames-play")
+        page = folder / "src/index.html"
+        self.assertIn("no frame a_0000.png", check(page).stdout)
+        self.frames(folder, "draft", "a", range(12), lambda f, x, y: (200, 10 * f, 0))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (0, 10 * f, 200))
+        self.assertIn("all 24 frames draw without an error", check(page).stdout)
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", f"{7 / 24:.3f},{13 / 24:.3f}")
+        for name, want in (("t0.292.png", (200, 70, 0)), ("t0.542.png", (0, 60, 200))):
+            got = pixel(folder / "out/st" / name, 160, 90)
+            self.assertLess(sum(abs(a - b) for a, b in zip(got, want)), 12, (name, got))
+
+    def test_says_what_is_wrong_with_a_cut(self):
+        folder = self.film("frames-cut")
+        self.assertIn("the cut has no shot c; it has a, b", run("node", SCRIPTS / "blender.mjs", "render", folder, "c", ok=False).stderr)
+        scenes = folder / "src/scenes.js"
+        scenes.write_text(scenes.read_text().replace('"fps": 24', "fps: 24"))
+        self.assertIn("plain JSON", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
+
+
+@unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
+class BlenderFilm(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("dominoes", "blender")
+
+    def test_the_sample_drafts_and_passes_every_check(self):
+        run("node", SCRIPTS / "blender.mjs", "draft", self.folder)
+        self.assertEqual(len(list((self.folder / "draft").glob("*_*.png"))), 144)
+        p = check(self.folder / "src/index.html")
+        self.assertEqual(p.returncode, 0, p.stdout)
+
+    def test_a_lit_frame_and_a_render_that_goes_on(self):
+        p = run("node", SCRIPTS / "blender.mjs", "try", self.folder, "hit", "3,9", "--scale", 20, "--spp", 4)
+        self.assertIn("2 of 24 frames", p.stdout)
+        self.assertGreater(png_size(self.folder / "out/try-hit.png")[0], 1000)
+        scenes = self.folder / "src/scenes.js"
+        whole = scenes.read_text()
+        self.addCleanup(scenes.write_text, whole)
+        scenes.write_text(whole.replace('["hit", 2]', '["hit", 0.25]'))
+        run("node", SCRIPTS / "blender.mjs", "render", self.folder, "hit", "--scale", 10, "--spp", 1)
+        self.assertIn("nothing to do", run("node", SCRIPTS / "blender.mjs", "render", self.folder, "hit").stdout)
+        self.assertEqual(png_size(self.folder / "frames/hit_0000.png"), (192, 108))
+
+    def test_people_smoke_sparks_and_cloth(self):
+        folder = new_film("kit", "blender")
+        scenes = folder / "src/scenes.js"
+        scenes.write_text(scenes.read_text().replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["all", 2]]'))
+        (folder / "src/blender/shots.py").write_text("""from kit import *
+import people as P
+
+@shot(fstop=5.6)
+def all(n):
+    sky(); lamp((-6, 8, 7), (0, 0, 1), 4, 1800); mat("floor", (.03, .03, .034), .35, bump=.15); box("floor", (30, 30, .1), "floor", (0, 0, -.05))
+    m = P.Man("m", "marshal", at(0, 0, 0, -90), back="SAFETY"); P.cheer(m, 0, 1); m.bake(0, n); fl = flag("f", .9, .6, ((1, .6, 0), (0, 0, 0)), chequer=True); fl.parent = m.palm["r"]
+    w = P.Man("w", "fan", lambda t: at(-3 + 4.5 * t, 2)); P.run(w, 0, 1); w.bake(0, n)
+    sparks("s", lambda t, r: ((1, 0, 1), (r.gauss(0, 3), 0, 4)), [(0, .5)], 30, n)
+    smoke("d", (1, -1, 0), (3, 1, 2), [dict(at=lambda t: Vector((2, 0, .4)))], n, res=24)
+    return lambda t: dict(at=(0, -6, 1.4), to=(0, 0, 1), lens=35, shake=.4)
+""")
+        p = run("node", SCRIPTS / "blender.mjs", "try", folder, "all", "0,20", "--scale", 20, "--spp", 4)
+        self.assertIn("smoke d: 25 frames baked", p.stdout)
+        (folder / "src/blender/shots.py").write_text("from kit import *\n@shot()\ndef all(n): return nothing\n")
+        p = run("node", SCRIPTS / "blender.mjs", "try", folder, "all", "0", ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("name 'nothing' is not defined", p.stderr)
+
+
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class StoryFilm(unittest.TestCase):
 
     @classmethod
@@ -363,19 +612,19 @@ class StoryFilm(unittest.TestCase):
     def test_passes_the_checks(self):
         p = check(self.page)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertEqual(p.stdout.count("PASS"), 4, p.stdout)
+        self.assertEqual(p.stdout.count("PASS"), 5, p.stdout)
 
     def test_the_story_plays_its_parts(self):
         got = page_eval(self.page, """(async () => {
-            const typed = (k) => [...Array(KIT[k].letters).keys()].filter((j) => $[k + "a" + j].style.visibility !== "hidden").length;
-            await seek(0); const start = typed("h3");
-            await seek(K.h3 + 1.2); const hook = [typed("h3"), KIT.h3.letters];
+            const up = (k) => [...Array(KIT[k].words).keys()].filter((j) => Math.abs(parseFloat($[k + "w" + j].style.transform.split("(")[1])) < 2).length;
+            await seek(0); const start = up("h3");
+            await seek(K.h3 + 1.2); const hook = [up("h3"), KIT.h3.words];
             await seek(B(17) + 0.4); const ticked = [0, 1, 2, 3].map((i) => $["chk" + i].style.background);
             await seek(K.out - 0.3); const end = [$.cta.style.transform, [...APP.url].every((_, i) => $["url" + i].style.visibility !== "hidden")];
             return { start, hook, ticked, end };
         })()""")
         self.assertEqual(got["start"], 0, "the first frame is empty")
-        self.assertEqual(got["hook"][0], got["hook"][1], "the accent word has typed in full")
+        self.assertEqual(got["hook"][0], got["hook"][1], "every word of the line is up")
         self.assertEqual(got["ticked"][:3], ["var(--accent)"] * 3, "three tasks ticked on their beats")
         self.assertNotEqual(got["ticked"][3], "var(--accent)", "the fourth task stays open")
         self.assertIn("scale(1", got["end"][0], "the call to action is up on the end card")
@@ -395,7 +644,7 @@ class StoryFilm(unittest.TestCase):
         self.assertGreaterEqual(sum(c["sound"] == "whoosh" for c in film["cues"]), 4, "a whoosh on every scene")
 
 
-@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+, Chrome and ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class BrokenFilms(unittest.TestCase):
 
     def broken(self, name, line, function="apply"):
@@ -420,7 +669,7 @@ class BrokenFilms(unittest.TestCase):
     def test_a_frame_that_throws(self):
         p = self.broken("throws", "if (t > 3) null.boom;")
         self.assertEqual(p.returncode, 1)
-        self.assertRegex(p.stdout, r"FAIL  every 0\.05s .* first: 3\.0\ds TypeError")
+        self.assertRegex(p.stdout, r"FAIL  all \d+ frames draw without an error .* first: 3\.0\ds TypeError")
 
     def test_a_frame_that_never_finishes_fails_instead_of_hanging(self):
         folder = new_film("endless")
@@ -432,6 +681,36 @@ class BrokenFilms(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("restarting Chrome", p.stderr)
         self.assertIn("did not answer", p.stderr)
+
+    def test_words_cut_covered_or_gone_too_soon(self):
+        folder = new_film("words", "blank")
+        (folder / "src/scenes.js").write_text("""film({ W: 1280, H: 720, FPS: 30, BPM: 120, BEATS: 8, loop: false });
+const at = (y, text, css = "") => `<div style="position:absolute;left:80px;top:${y}px;font-size:80px;white-space:nowrap;${css}">${text}</div>`;
+function build(stage) { stage.innerHTML = at(20, "Sideways", "width:180px;overflow:hidden") + at(160, "Half a line", "height:52px;overflow:hidden")
+  + at(300, "First") + at(310, "Second") + `<div data-k="soon">${at(440, "Gone before anyone could read all of it")}</div>` + at(560, "Fine as it is")
+  + `<div data-ui style="position:absolute;left:900px;top:0;width:200px;height:300px;overflow:hidden">${at(10, "Savings", "left:20px")}${at(270, "Next row", "left:0;font-size:40px")}</div>`; collect(stage); }
+function apply(t) { show($.soon, t > 1 && t < 1.5); }
+""")
+        p = check(folder / "src/index.html")
+        self.assertNotEqual(p.returncode, 0)
+        for said in ['"Sideways" .* cut off', '"Half a line" .* cut off', '"First" and "Second" lie on each other', '"Gone before', 'half its letters .*"Savings"']:
+            self.assertRegex(p.stdout, said)
+        for quiet in ["Fine as it is", "Next row"]:
+            self.assertNotIn(quiet, p.stdout)
+
+    def test_letters_the_colour_of_what_lies_behind_them(self):
+        folder = new_film("melts", "blank")
+        (folder / "src/scenes.js").write_text("""film({ W: 1280, H: 720, FPS: 30, BPM: 120, BEATS: 6, loop: false });
+function build(stage) { stage.innerHTML = `<svg viewBox="0 0 1280 720" style="position:absolute;inset:0"><rect width="1280" height="720" fill="#101830"/><circle cx="330" cy="200" r="150" fill="#fff3dc"/>
+  <text x="80" y="640" font-size="90" fill="#ffffff">Drawn as a shape</text></svg><div style="position:absolute;left:80px;top:150px;font-size:100px;color:#fff3dc;white-space:nowrap">Blue bounces</div>
+  <div style="position:absolute;left:80px;top:380px;font-size:100px;color:#fff3dc">Easy to read</div>`; collect(stage); }
+function apply(t) {}
+""")
+        p = check(folder / "src/index.html")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertRegex(p.stdout, '"Blue bounces" .* melts into the picture')
+        self.assertNotIn("Easy to read", p.stdout)
+        self.assertNotIn("Drawn as a shape", p.stdout)
 
     def test_a_css_transition(self):
         folder = new_film("transition")
@@ -447,7 +726,7 @@ class BrokenFilms(unittest.TestCase):
         self.assertRegex(p.stdout, r"FAIL  .*index\.html loads and seeks: Error: no symbol gearshape@medium")
 
 
-@unittest.skipUnless(HAVE_BROWSER and shutil.which("swift"), "needs macOS Swift, Chrome and ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER and shutil.which("swift"), "needs macOS Swift and Chrome")
 class Assets(unittest.TestCase):
 
     def test_symbols_font_and_image_load(self):
@@ -491,15 +770,15 @@ class Setup(unittest.TestCase):
     def test_doctor_reports_every_tool(self):
         p = run("bash", SCRIPTS / "doctor.sh", "--json", ok=False)
         tools = {t["name"]: t for t in json.loads(p.stdout)}
-        self.assertLessEqual({"node", "chrome", "ffmpeg", "ffprobe", "python3", "uv", "pillow", "chatterbox", "kokoro", "acestep"}, set(tools))
+        self.assertLessEqual({"node", "chrome", "python3", "codex", "blender", "chatterbox", "kokoro", "acestep"}, set(tools))
         self.assertEqual(tools["python3"]["status"], "ok")
         required_missing = [t for t in tools.values() if t["need"] == "required" and t["status"] != "ok"]
         self.assertEqual(p.returncode, 1 if required_missing else 0)
         for t in tools.values():
-            self.assertEqual(bool(t["install"]), t["status"] != "ok", t)
+            self.assertEqual(bool(t["install"]), t["status"] != "ok" and t["name"] not in ("codex", "agy"), t)
 
     def test_install_has_a_command_for_every_tool(self):
-        for tool in ["node", "chrome", "ffmpeg", "python3", "uv", "chatterbox", "kokoro", "acestep"]:
+        for tool in ["node", "chrome", "python3", "uv", "blender", "chatterbox", "kokoro", "acestep"]:
             p = run("bash", SCRIPTS / "install.sh", tool, "--dry-run", ok=False)
             self.assertTrue(p.stdout.startswith("+ ") or p.returncode == 1, (tool, p.stdout, p.stderr))
         self.assertIn("@puppeteer/browsers install chrome-headless-shell", run("bash", SCRIPTS / "install.sh", "chrome", "--dry-run").stdout)
@@ -516,7 +795,7 @@ class Setup(unittest.TestCase):
         self.assertEqual(p.stdout.strip(), str(binary))
 
 
-@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class Music(unittest.TestCase):
 
     @classmethod
@@ -543,8 +822,7 @@ class Music(unittest.TestCase):
     def test_draws_the_track_with_its_bars(self):
         sheet = self.dir / "sheet.png"
         run(sys.executable, SCRIPTS / "beats.py", self.track, "--sheet", sheet)
-        size = run("ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0", sheet).stdout.strip()
-        self.assertEqual(size, "1600,480")
+        self.assertEqual(png_size(sheet), (1400, 364))
 
     def test_bar_one_starts_on_the_first_downbeat(self):
         self.assertAlmostEqual(self.grid["bar1"], OFFSET, delta=0.002, msg=self.printed)
@@ -563,7 +841,7 @@ class Music(unittest.TestCase):
         samples, rate = wav_frames(f"{out}.wav")
         self.assertEqual(rate, 44100)
         self.assertEqual(samples, round(frames / 60 * 44100))
-        self.assertAlmostEqual(float(probe(f"{out}.m4a")["audio"]["duration"]), frames / 60, delta=0.03)
+        self.assertAlmostEqual(float(probe(f"{out}.m4a")["audio"]["seconds"]), frames / 60, delta=0.001)
 
         again = run(sys.executable, SCRIPTS / "beats.py", f"{out}.wav", "--json", self.dir / "edit.json").stdout
         grid = json.loads((self.dir / "edit.json").read_text())
@@ -680,7 +958,67 @@ class MusicGen(unittest.TestCase):
                       "a changed seed plans again")
 
 
-@unittest.skipUnless(HAVE_FFMPEG, "needs ffmpeg")
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
+class Score(unittest.TestCase):
+
+    SPEC = {"bpm": 120, "beats": 16, "loop": False, "chords": ["Dm", "Bb"],
+            "parts": [{"at": 1, "play": {"drone": 0.5, "tick": 0.4}}, {"at": 5, "play": {"kick": 1, "ostinato": 1, "bass": 1}}, {"at": 13, "play": {}}],
+            "hits": [[5, "boom"], [13, "riser", 2]]}
+
+    def score(self, name, **change):
+        spec = TMP / f"{name}.json"
+        spec.write_text(json.dumps({**self.SPEC, **change}))
+        return run("node", SCRIPTS / "score.mjs", spec, TMP / name, ok=False)
+
+    def test_is_exactly_as_long_as_the_film_and_as_loud_as_asked(self):
+        p = self.score("score")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("film({ BPM: 120, BEATS: 16, loop: false })", p.stdout)
+        frames, rate = wav_frames(TMP / "score.wav")
+        self.assertEqual(frames, 8 * rate)
+        self.assertAlmostEqual(lufs(TMP / "score.wav"), -16, delta=0.6)
+        self.assertTrue((TMP / "score.m4a").exists())
+
+    def test_builds_and_falls_silent_where_the_score_says(self):
+        self.score("arc", room=0.4)
+        with wave.open(str(TMP / "arc.wav")) as w:
+            x = array.array("h", w.readframes(w.getnframes()))
+        level = lambda a, b: math.sqrt(sum(v * v for v in x[int(a * 88200):int(b * 88200)]) / ((b - a) * 88200))
+        self.assertGreater(level(2, 4), 2 * level(0.2, 1.8))
+        self.assertLess(level(7.4, 7.9), 0.2 * level(4, 6))
+
+    def test_the_same_score_is_the_same_music(self):
+        self.score("one"), self.score("two")
+        self.assertEqual((TMP / "one.wav").read_bytes(), (TMP / "two.wav").read_bytes())
+
+    def test_says_what_it_does_not_know(self):
+        self.assertIn("no layer trombone", self.score("bad", parts=[{"at": 1, "play": {"trombone": 1}}]).stderr)
+        self.assertIn("no chord H", self.score("bad2", chords=["H"]).stderr)
+
+
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
+class Pictures(unittest.TestCase):
+
+    def test_keeps_what_exists_and_says_how_to_make_the_rest_by_hand(self):
+        folder = TMP / "pictures"
+        (folder / "art").mkdir(parents=True)
+        shutil.copy(ROOT / "examples/rolyn/poster.jpg", folder / "art/a.png")
+        plan = folder / "pictures.json"
+        plan.write_text(json.dumps({"look": "ink", "pictures": {"a": {"prompt": "x"}, "b": {"prompt": "y"}}}))
+        env = {**os.environ, "PATH": os.pathsep.join(str(p) for p in {Path(shutil.which("node")).parent, Path("/usr/bin"), Path("/bin")}), "HOME": str(TMP / "nobody")}
+        self.assertIn("kept", run("node", SCRIPTS / "image.mjs", "make", plan, "a").stdout)
+        if any(shutil.which(t, path=env["PATH"]) for t in ["codex", "agy"]):
+            self.skipTest("a generator sits beside node here, and a test must not spend its limits")
+        p = subprocess.run(["node", str(SCRIPTS / "image.mjs"), "make", str(plan)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertIn("In Chrome", p.stdout + p.stderr)
+
+    def test_puts_pictures_on_one_sheet(self):
+        out = TMP / "sheet-of-pictures.png"
+        run("node", SCRIPTS / "image.mjs", "sheet", out, ROOT / "examples/rolyn/poster.jpg", ROOT / "examples/oryn/poster.jpg", "--width", 200)
+        self.assertGreaterEqual(png_size(out)[0], 400)
+
+
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
 class Sounds(unittest.TestCase):
 
     @classmethod
@@ -691,8 +1029,8 @@ class Sounds(unittest.TestCase):
         cls.cues.write_text(json.dumps({"fps": 60, "frames": 300, "bpm": 120, "cues": [
             {"sound": "pop", "t": 1.0, "note": 2}, {"sound": "whoosh", "t": 2.0, "pan": 0.5}, {"sound": "tick", "t": 3.0},
             {"sound": "chime", "t": 3.5}]}))
-        tone(cls.dir / "bed.m4a", 5)
-        cls.printed = run(sys.executable, SCRIPTS / "sfx.py", cls.cues, "--key", "D major", "--music", cls.dir / "bed.m4a",
+        tone(cls.dir / "bed.wav", 5)
+        cls.printed = run(sys.executable, SCRIPTS / "sfx.py", cls.cues, "--key", "D major", "--music", cls.dir / "bed.wav",
                           "--out", cls.dir / "mix").stdout
 
     def test_every_sound_starts_on_its_cue(self):
@@ -708,10 +1046,8 @@ class Sounds(unittest.TestCase):
 
     def test_mixes_the_sounds_over_the_music(self):
         self.assertIn("4 cues over 5.000s", self.printed)
-        out = run("ffmpeg", "-v", "info", "-i", self.dir / "mix.wav", "-af", "ebur128=framelog=quiet", "-f", "null", "-").stderr
-        lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", out)[-1])
-        self.assertAlmostEqual(lufs, -16, delta=1.5)
-        self.assertAlmostEqual(float(probe(self.dir / "mix.m4a")["audio"]["duration"]), 5, delta=0.05)
+        self.assertAlmostEqual(lufs(self.dir / "mix.wav"), -16, delta=1.5)
+        self.assertAlmostEqual(float(probe(self.dir / "mix.m4a")["audio"]["seconds"]), 5, delta=0.001)
 
     def test_refuses_a_sound_it_does_not_have(self):
         bad = self.dir / "bad.json"
@@ -721,7 +1057,7 @@ class Sounds(unittest.TestCase):
         self.assertIn("no sound 'kazoo'", p.stderr)
 
 
-@unittest.skipUnless(HAVE_FFMPEG and shutil.which("say"), "needs ffmpeg and macOS say")
+@unittest.skipUnless(HAVE_BROWSER and shutil.which("say"), "needs Chrome and macOS say")
 class Voiceover(unittest.TestCase):
 
     FRAMES = 600
@@ -730,8 +1066,7 @@ class Voiceover(unittest.TestCase):
     def setUpClass(cls):
         cls.dir = TMP / "voice"
         (cls.dir / "audio").mkdir(parents=True)
-        run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=10:c=pink:a=0.25", "-ar", 44100, "-ac", 2,
-            cls.dir / "audio/edit.wav")
+        hiss(cls.dir / "audio/edit.wav", 10)
         cls.printed = cls.speak("voiceover.json", [
             {"id": "n01", "start": 0.5, "voice": "narrator", "text": "This is a short test line."},
             {"id": "n02", "start": 5.0, "voice": "narrator", "text": "Saved in one tap.", "until": 7.0},
@@ -770,14 +1105,13 @@ class Voiceover(unittest.TestCase):
 TTS_PYTHON = Path(os.environ.get("MOTION_DESIGNER_TTS_PYTHON", Path.home() / ".cache/motion-designer/chatterbox/bin/python"))
 
 
-@unittest.skipUnless(HAVE_FFMPEG and TTS_PYTHON.exists(), "needs ffmpeg and the Chatterbox environment (scripts/setup_tts.sh)")
+@unittest.skipUnless(HAVE_BROWSER and TTS_PYTHON.exists(), "needs Chrome and the Chatterbox environment (scripts/setup_tts.sh)")
 class Chatterbox(unittest.TestCase):
 
     def test_turbo_voice_line(self):
         folder = TMP / "chatterbox"
         (folder / "audio").mkdir(parents=True)
-        run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=6:c=pink:a=0.25", "-ar", 44100, "-ac", 2,
-            folder / "audio/edit.wav")
+        hiss(folder / "audio/edit.wav", 6)
         spec = {"frames": 360, "fps": 60, "music": "audio/edit.wav", "out": "audio/mix", "backend": "chatterbox",
                 "voices": {"narrator": {"sample": "turbo", "exaggeration": 0.6, "cfg_weight": 0.4}},
                 "lines": [{"id": "n01", "start": 0.8, "voice": "narrator", "text": "Every coin, in plain view."}]}
@@ -794,15 +1128,14 @@ KOKORO_PYTHON = Path(os.environ.get("MOTION_DESIGNER_KOKORO_PYTHON", Path.home()
 KOKORO_MODELS = Path(os.environ.get("MOTION_DESIGNER_KOKORO_MODELS", Path.home() / ".cache/motion-designer/kokoro/models"))
 
 
-@unittest.skipUnless(HAVE_FFMPEG and KOKORO_PYTHON.exists() and (KOKORO_MODELS / "voices-v1.0.bin").exists(),
-                     "needs ffmpeg and the Kokoro environment (scripts/setup_kokoro.sh)")
+@unittest.skipUnless(HAVE_BROWSER and KOKORO_PYTHON.exists() and (KOKORO_MODELS / "voices-v1.0.bin").exists(),
+                     "needs Chrome and the Kokoro environment (scripts/setup_kokoro.sh)")
 class Kokoro(unittest.TestCase):
 
     def test_preset_voices_line(self):
         folder = TMP / "kokoro"
         (folder / "audio").mkdir(parents=True)
-        run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=d=6:c=pink:a=0.25", "-ar", 44100, "-ac", 2,
-            folder / "audio/edit.wav")
+        hiss(folder / "audio/edit.wav", 6)
         spec = {"frames": 360, "fps": 60, "music": "audio/edit.wav", "out": "audio/mix", "backend": "kokoro",
                 "voices": {"narrator": {"kokoro": "af_heart"}, "customer": {"kokoro": "bm_george", "speed": 1.05, "lang": "en-gb"}},
                 "lines": [{"id": "c01", "start": 0.4, "voice": "customer", "text": "Coffee, four fifty."},

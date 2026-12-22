@@ -1,76 +1,51 @@
 # Effects
 
-`templates/shared/fx.js` is in every film. Each effect is a function of `t`, so it seeks, loops and renders like the
-rest of the film; randomness comes from `hash(i, seed)`, never `Math.random`. Read this list, not the file. Call the
-effects from `apply(t)`; the ones marked *build* set something up once and are safe to call every frame.
+In every film: `fx.js` (functions of `t`) and `look.js` (one pass over the finished picture). Read this list, not the files. Call them from `apply(t)`; *markup* goes into `build(stage)`, last in the stage so it lies on top. Randomness is `hash(i, seed)`, never `Math.random`.
 
-## Timing and randomness
+## Pictures and depth
 
 | Call | Gives |
 |---|---|
-| `hash(i, seed)` | a fixed pseudo-random number in [0, 1) for an integer |
-| `noise(x, seed)` | smooth noise in [-1, 1]; feed it `t * rate` for drift |
-| `stepOf(t, rate)` | the step number at `rate` per second, for effects that change in steps (flicker, scramble) |
-| `stagger(t, t0, i, gap, dur, ease)` | progress 0..1 of item `i` in a staggered group; keep `n × gap` under about 0.5 s |
-| `sequence(t, shots)` | runs a cut list: `[{ k: "s1", t0: 0 }, { k: "s2", t0: B(5), join: ["push", 0.6, { dir: "left" }] }]`. Each `k` is a full-frame layer (`class="shot"`); it shows each one in its time and plays the join between them |
+| `plane(key, src, { bleed, at, css })` *markup* + `planes({ far: 0.35, hero: 1, front: 1.3 }, { x, y, s, r })` | one camera over flat pictures at different depths: ground 0.05–0.3, rear 0.4, subject 1, front 1.2–1.4. `bleed` is how much larger than the frame the picture is; an error says how much a move needs |
+| `motesLayer(key)` *markup* + `motes($.key, t, { n, color, size, rise, sway, wind, alpha, camera })` | dust, embers, spores, bubbles in the air of a picture; `rise` below 0 falls |
+| `clipLayer(key, src)` *markup* + `clip($.key, t, { from, rate })` | a video file inside the film, exact to the frame |
+| `kenBurns(el, t, t0, t1, from, to)` | a slow push over one photo |
+| `moveCamera(el, { x, y, s, r })`, `shake(t, t0, dur, amp)`, `handheld(t, amp)` | move a layer; a hit that settles; a constant small drift. The last two return `{ x, y, r }` |
 
-Joins for `sequence`: `cut`, `dissolve`, `push` (`dir` left, right, up, down), `cover` (the new shot slides over), `zoom`
-(through the old shot into the new), `whip` (fast push with motion blur), `wipe` (`from` a side), `iris` (a circle at
-`x`, `y`). Put the shot's own motion on elements inside the layer, never on the layer, since the join owns its
-transform, opacity, filter and clip.
+## The finish
+
+Define `post(t)` in `scenes.js` and return values; it runs on the graphics chip after the page is drawn, in renders and in the preview.
+
+```js
+function post(t) {
+  return blend({ contrast: 0.2, vignette: 0.3, grain: 0.045, halation: 0.1 },      // the film's grade
+    { black: 1 - prog(t, 0, 0.4) }, warpCut(t, B(9), "zoom", 0.6));                // moments
+}
+```
+
+`exposure contrast saturation warmth lift` (0 leaves the picture alone, −0.3 to 0.3) · `bloom bloomFrom halation` · `vignette grain fringe` · `zoom cx cy` · `blurX blurY` · `ripple rippleP` · `warp seed` · `split slices` · `flash black scale dx dy`.
+`warpCut(t, at, kind, dur)` hides a cut: `zoom whip whipUp warp ripple flash glitch dip`.
 
 ## Text
 
 | Call | Effect |
 |---|---|
-| `split(el, "char" \| "word", masked)` *build* | wraps each letter or word in a span and returns them; `masked` puts each in its own mask for rises |
-| `rise(el, p)` / `sink(el, p)` | in from below its mask / out above it |
-| `typewriter(text, t, t0, cps)` | the text typed so far; pair with `caret(t)` for a blinking caret |
-| `scramble(text, t, t0, dur, seed)` | letters resolve left to right out of flickering glyphs |
-| `countUp(t, t0, dur, from, to, fmt)` | a number counting to its value; use `font-variant-numeric: tabular-nums` |
-| `sweep(el, p, color, width)` | a shine through the letters (also over split words) |
-| `roll(roller(host, css), t, steps)` | a value that rolls to the next one (in `core.js`) |
+| `rise(el, p)`, `sink(el, p)` | up from below its `.mask`, out above it |
+| `split(el, "char" or "word", masked)` | its letters or words as an array, for `stagger` |
+| `countUp(t, t0, dur, from, to, fmt)` | a number counting to its value; set `tabular-nums` |
+| `sweep(el, p, color, width)` | a shine through the letters |
+| `typewriter(text, t, t0, cps)` with `caret(t)`, `scramble(text, t, t0, dur)` | only where something is really typed or decoded |
 
-## Shapes and reveals
+## Shapes, joins, texture
 
 | Call | Effect |
 |---|---|
-| `drawPath(path, p)` | an SVG stroke drawn along its length: lines of charts, underlines, signatures, maps |
-| `wipe(el, p, from)` | reveal from a side |
-| `iris(el, p, x, y)` | reveal in a growing circle |
-| `confetti(layer, t, t0, { n, x, y, colors, seed })` | a burst of pieces that fly, spin, fall and fade, all in closed form |
+| `drawPath(path, p)`, `wipe(el, p, from)`, `iris(el, p, x, y)` | an SVG line drawn along its length; a reveal from a side; from a point of the element (`x`, `y` in its pixels, or `"50%"`) |
+| `sequence(t, [{ k, t0 }, { k, t0, join: ["push", 0.6, { dir: "left" }] }])` | full-frame layers in turn with `cut dissolve push cover zoom whip wipe iris`; the join owns the layer's transform |
+| `stagger(t, t0, i, gap, dur)`, `noise(x, seed)`, `stepOf(t, rate)` | one item's turn in a group; smooth −1 … 1; stepped time |
+| `confetti(layer, t, t0, { n, x, y, colors })`, `glitch(el, t, t0, dur, amount)` | a burst; a broken moment |
+| `grainLayer` + `grain(t)`, `vignetteLayer`, `scanLayer` + `scan(t)`, `leakLayer` + `leak(t)` | the same textures as page layers, for overlays; otherwise use `post` |
 
-## Camera
+Flat, diagram and poster films are drawn as SVG inside the markup: it stays sharp at any zoom, and `apply(t)` sets its attributes and transforms like any other element's.
 
-| Call | Effect |
-|---|---|
-| `moveCamera(el, { x, y, s, r })` | moves a world layer |
-| `kenBurns(el, t, t0, t1, from, to)` | slow push and pan over a photo |
-| `shake(t, t0, dur, amp, seed)` | an impact that settles; returns `{ x, y, r }` for `moveCamera` |
-| `handheld(t, amp, seed)` | constant small drift, like a hand-held camera; goes to zero only if you fade `amp` out at the loop point |
-
-## Texture and light
-
-| Call | Effect |
-|---|---|
-| `grainLayer(opacity)` *markup* + `grain(t)` | film grain that changes every frame and still loops |
-| `vignetteLayer(strength)` *markup* | darkened corners |
-| `scanLayer(opacity)` *markup* + `scan(t)` | moving scanlines, for a screen or retro look |
-| `leakLayer(rgb)` *markup* + `leak(t)` | a warm light leak drifting across the frame |
-| `glitch(el, t, t0, dur, amount, seed)` | RGB split, jitter and slicing for a moment; put it on an inner element, it resets the transform when done |
-
-Layers go last in the stage's markup so they sit on top of everything.
-
-## Taste
-
-- One signature effect per video carries more than five. Pick it in the brief and say why it fits the subject.
-- In an app film the interface is the effect: no glitch, grain, glow, particles or confetti on the app itself. A
-  sting, a title, a music video or an end card may use them.
-- Effects mark moments: a glitch on a cut, confetti on the result, a shake on the drop. Constant effects (grain,
-  vignette, leak) stay quiet: grain 0.08 to 0.15, leaks only on warm or nostalgic material.
-- Text over footage sits on a plate (`.pill`) or a darkened band and stays readable at phone size.
-
-## A new effect
-
-Write it in the film's `scenes.js` as a function of `t` (and `hash` for anything random). If it would serve other
-films, add it to `fx.js` and to this list in the same change, so the list stays the only thing anyone needs to read.
+One signature effect a film, chosen because of the subject and used at most twice. Effects mark moments; none hides words. The interface of an app gets none. Write a new one in `scenes.js` as a function of `t`.
