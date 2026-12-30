@@ -60,22 +60,23 @@ export async function openPage(url, { width = 1440, height = 1440, scale = 1 } =
   // Whatever happens to this script, its Chrome goes with it.
   const last = () => { try { chrome.kill("SIGKILL"); } catch {} };
   process.once("exit", last);
-  const quit = async () => {
+  // asked: Chrome was told to close by itself. On Windows a kill reaches only its first process, and the others go on holding the profile.
+  const quit = async (asked = false) => {
     process.removeListener("exit", last);
     if (chrome.exitCode === null && chrome.signalCode === null) {
       const gone = new Promise((r) => chrome.once("exit", r));
-      chrome.kill("SIGTERM");
-      const stuck = setTimeout(() => chrome.kill("SIGKILL"), 1500);
+      if (!asked) chrome.kill("SIGTERM");
+      const stuck = setTimeout(() => chrome.kill("SIGKILL"), asked ? 4000 : 1500);
       await gone;
       clearTimeout(stuck);
     }
     chrome.stderr.destroy();
-    for (let attempt = 1; attempt <= 6; attempt++) {
+    for (let attempt = 1; attempt <= 10; attempt++) {
       try {
         rmSync(profile, { recursive: true, force: true });
         break;
       } catch (e) {
-        if (attempt < 6) await sleep(attempt * 100);
+        if (attempt < 10) await sleep(attempt * 100);
         else console.warn(`could not remove Chrome's profile ${profile}: ${e.code || e.message}`);
       }
     }
@@ -154,8 +155,10 @@ async function connect(chrome, url, { scale, width, height }, quit) {
     return Buffer.from(r.data, "base64");
   };
   const close = async () => {
+    let asked = false;
+    if (process.platform === "win32") try { ws.send(JSON.stringify({ id: ++id, method: "Browser.close" })); asked = ws.readyState === WebSocket.OPEN; } catch {}
+    await quit(asked);
     try { ws.close(); } catch {}
-    await quit();
   };
   return { send, evaluate, screenshot, resize, close, errors };
 }
