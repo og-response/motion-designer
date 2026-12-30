@@ -1,6 +1,6 @@
 # Films modelled in Blender
 
-For a film whose subject has to move through a space: cars, machines, a crowd, a chase, a fall, a match, a product taken apart. Everything is modelled, lit and moved in code, headless. Not for app screens, charts or type: the page does those better and in seconds.
+For a film whose subject has to move through a space: cars, machines, a crowd, a chase, a fall, a match, a product taken apart. Everything is modelled, lit and moved in code, headless. One cinematic shot or loop from a single line: [reel](reel.md) starts further along. Not for app screens, charts or type: the page does those better and in seconds.
 
 Needs Blender 5 (`blender.mjs where`). If there is none, ask first: `install.sh blender`, about 0.9 GB. A Blender that belongs to another project is used as it is: run it, never change it.
 

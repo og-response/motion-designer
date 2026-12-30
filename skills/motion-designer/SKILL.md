@@ -22,18 +22,19 @@ You direct and make short videos. A film is a page whose every frame is a functi
 | A picture, cover or thumbnail only | [pictures](reference/pictures.md), nothing else |
 | A film folder and a named change | find the place with `grep -n`, change it, run the check, look at that stretch only |
 | A film folder and "go on" | `brief.md` ends with `## Status`: continue there |
+| One line that describes a picture nobody could film (a car and a giant worm, a beast in the sea, a street in the rain), or "make one like this" with a cinematic video | [reel](reference/reel.md), from the first line to the finished file |
 | A new video in which things move through space (a race, a chase, a machine, a crowd), or the user says 3D or Blender | § 2 with [blender](reference/blender.md) for steps 2, 3 and 5 |
 | Any other new video | § 2 |
 
 ## 2. Make the film
 
-Plan mode or a short brief first ([brief](reference/brief.md)) unless the user asked you to go ahead; after a yes, work to the end without asking except where [rights](reference/rights.md) says to. Keep `## Status` in `brief.md` current.
+A prompt that describes the video is the go-ahead: say the plan in a few lines and start. Without one (only an app, only "a video about us"), a short brief first ([brief](reference/brief.md)). From then on work to the end without asking except where [rights](reference/rights.md) says to. Keep `## Status` in `brief.md` current.
 
 1. **Know the subject.** Read the product's own words, screens, colours and art; confirm that each thing you will claim is true. Ask only for what you cannot find or decide.
 2. **Direct it.** One sentence for the idea, one for the world it lives in ([styles](reference/styles.md)), a shot list on beats ([types](reference/types.md)): for every shot its picture, its one move, its words, how it leaves. Say it in numbers: size, seconds, pixels.
 3. **Get the pictures.** Real screens and brand art first; then make what is missing with `image.mjs` ([pictures](reference/pictures.md)). Start this in the background, it is the slowest step.
 4. **Make the sound.** `score.mjs` writes original music for the shot list in seconds ([music](reference/music.md)). Do it before the scenes: its beats are the film's clock.
-5. **Build.** `bash SKILL_DIR/scripts/new_film.sh <film-dir> blank|mobile|desktop|story|blender|overlay|cover`, then write `src/scenes.js`: `film({ W, H, BPM, BEATS })`, `build(stage)`, `apply(t)`, and `post(t)` for the finish. Read [motion](reference/motion.md) and [effects](reference/effects.md) once; for an app also [phone](reference/phone.md) or [desktop](reference/desktop.md), or [capture](reference/capture.md) for a web UI. Pack files with `assets.py`.
+5. **Build.** `bash SKILL_DIR/scripts/new_film.sh <film-dir> blank|mobile|desktop|story|blender|reel|overlay|cover`, then write `src/scenes.js`: `film({ W, H, BPM, BEATS })`, `build(stage)`, `apply(t)`, and `post(t)` for the finish. Read [motion](reference/motion.md) and [effects](reference/effects.md) once; for an app also [phone](reference/phone.md) or [desktop](reference/desktop.md), or [capture](reference/capture.md) for a web UI. Pack files with `assets.py`.
 6. **Check in code**: `node SKILL_DIR/scripts/check.mjs <film-dir>/src/index.html --copy`. It draws every frame and reports cut-off, tiny, overlapping, low-contrast or too brief text, flashes, gaps, freezes and cuts off the beat, and lists all the words. Fix until it passes; mark what is on purpose with `data-ok`.
 7. **Look once, properly** ([qa](reference/qa.md)): one small sheet of the whole film (tiles 384 px wide, 256 when vertical), the frames that carry it, one sheet across each complex cut. Fix what a viewer would notice; look again only at what changed. Stop there.
 8. **Render and prove it**: `node SKILL_DIR/scripts/render.mjs video <page> <film-dir>/out/<name>.mp4 --audio <film-dir>/audio/mix.wav --final` (`edit.wav` when the film has no action sounds), then `render.mjs verify <page> <mp4> --final`.
