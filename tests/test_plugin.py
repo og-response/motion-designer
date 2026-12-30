@@ -547,6 +547,24 @@ function apply(t) { showCut($.cut, t, CUT); }
             got = pixel(folder / "out/st" / name, 160, 90)
             self.assertLess(sum(abs(a - b) for a, b in zip(got, want)), 12, (name, got))
 
+    def test_a_shot_melts_into_the_next(self):
+        folder = self.film("frames-melt")
+        scenes = folder / "src/scenes.js"
+        whole = scenes.read_text("utf-8")
+        scenes.write_text(whole.replace('["b", 1, 5]', '["b", 1, 5, 4]'), "utf-8")
+        self.assertIn("a: 0 of 16 frames", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stdout, "the shot before goes on under it")
+        self.frames(folder, "frames", "a", range(16), lambda f, x, y: (200, 0, 0))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (0, 0, 200))
+        page = folder / "src/index.html"
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", ",".join(f"{f / 24:.3f}" for f in (11, 13, 14, 17)))
+        red = [pixel(p, 160, 90)[0] for p in sorted((folder / "out/st").glob("t*.png"))]
+        self.assertEqual(len(red), 4)
+        self.assertGreater(red[0], 190)
+        self.assertTrue(190 > red[1] > red[2] > 20, red)
+        self.assertLess(red[3], 10)
+        scenes.write_text(whole.replace('["a", 1]', '["a", 1, 0, 4]'), "utf-8")
+        self.assertIn("cannot melt in", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
+
     def test_says_what_is_wrong_with_a_cut(self):
         folder = self.film("frames-cut")
         self.assertIn("the cut has no shot c; it has a, b", run("node", SCRIPTS / "blender.mjs", "render", folder, "c", ok=False).stderr)
@@ -601,6 +619,47 @@ def all(n):
         p = run("node", SCRIPTS / "blender.mjs", "try", folder, "all", "0", ok=False)
         self.assertEqual(p.returncode, 1)
         self.assertIn("name 'nothing' is not defined", p.stderr)
+
+
+@unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
+class Reel(unittest.TestCase):
+    """The cinematic starter: its models, its worlds, its sound."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("reel", "reel")
+
+    def test_its_picture_and_its_sound(self):
+        p = run("node", SCRIPTS / "blender.mjs", "try", self.folder, "chase", "60,440", "--scale", 15, "--spp", 2, timeout=600)
+        self.assertIn("2 of 490 frames", p.stdout)
+        a, b = (sorted((self.folder / "cache/try/chase").glob(f"*{f}*.png"))[0] for f in ("0060", "0440"))
+        w, h = png_size(a)
+        sky, ground = pixel(a, w // 4, int(h * .42)), pixel(a, w // 4, int(h * .9))
+        self.assertGreater(sum(sky), 4 * sum(ground), "after sunset the ground is far darker than the sky above it")
+        self.assertLess(max(sky) - min(sky), 110, "and its colours are quiet")
+        self.assertGreater(sum(pixel(a, w // 2, int(h * .25))) - sum(pixel(b, int(w * .55), int(h * .25))), 60, "something huge stands against the sky")
+        self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", self.folder, timeout=600).stdout, r"sound 16\.000s: peak 0\.\d+, joint 0\.0")
+        self.assertEqual(wav_frames(self.folder / "audio/mix.wav"), (16 * 44100, 44100))
+
+    def test_a_sheet_of_a_model(self):
+        p = run("node", SCRIPTS / "blender.mjs", "model", self.folder, "shark", timeout=600)
+        self.assertIn("shark", p.stdout)
+        self.assertGreater(png_size(next((self.folder / "out").glob("*shark*.png")))[0], 1000)
+
+    def test_every_world_at_its_hours(self):
+        folder = new_film("worlds", "reel")
+        shots = [("sand", "Desert", "day"), ("sea", "Sea", "afterglow"), ("night", "Sea", "night"), ("street", "City", "night")]
+        scenes = folder / "src/scenes.js"
+        scenes.write_text(re.sub(r'"shots": \[.*\]\n', '"shots": ' + json.dumps([[name, 1] for name, _, _ in shots]) + "\n", scenes.read_text("utf-8")), "utf-8")
+        (folder / "src/blender/shots.py").write_text("from kit import *\nfrom desert import Desert\nfrom sea import Sea\nfrom city import City, Rain\n" + "".join(f"""
+@shot(grade="dusk")
+def {name}(n):
+    {world}(n, run=lambda t: 5 * t, hour="{hour}"); cam = lambda t: dict(at=(0, -8, 1.6), to=(0, 6, 2), lens=30)
+    {'Rain(n, eye=lambda t: cam(t)["at"])' if world == "City" else "pass"}
+    return cam
+""" for name, world, hour in shots), "utf-8")
+        for name, _, _ in shots:
+            self.assertIn("1 of", run("node", SCRIPTS / "blender.mjs", "try", folder, name, "3", "--scale", 15, "--spp", 2, timeout=600).stdout)
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
@@ -1103,7 +1162,10 @@ class Voiceover(unittest.TestCase):
         self.assertIn("cannot fit before 1.60s", p.stderr)
 
 
-TTS_PYTHON = Path(os.environ.get("MOTION_DESIGNER_TTS_PYTHON", Path.home() / ".cache/motion-designer/chatterbox/bin/python"))
+sys.path.insert(0, str(SCRIPTS))
+from settings import HOME, setting, venv_python  # noqa: E402
+
+TTS_PYTHON = Path(setting("TTS_PYTHON", venv_python(HOME / "chatterbox")))
 
 
 @unittest.skipUnless(HAVE_BROWSER and TTS_PYTHON.exists(), "needs Chrome and the Chatterbox environment (scripts/setup_tts.sh)")
@@ -1125,8 +1187,8 @@ class Chatterbox(unittest.TestCase):
         self.assertGreater(float(re.search(r"voice (-?[\d.]+) dB above the music", printed)[1]), 10, printed)
 
 
-KOKORO_PYTHON = Path(os.environ.get("MOTION_DESIGNER_KOKORO_PYTHON", Path.home() / ".cache/motion-designer/kokoro/bin/python"))
-KOKORO_MODELS = Path(os.environ.get("MOTION_DESIGNER_KOKORO_MODELS", Path.home() / ".cache/motion-designer/kokoro/models"))
+KOKORO_PYTHON = Path(setting("KOKORO_PYTHON", venv_python(HOME / "kokoro")))
+KOKORO_MODELS = Path(setting("KOKORO_MODELS", HOME / "kokoro/models"))
 
 
 @unittest.skipUnless(HAVE_BROWSER and KOKORO_PYTHON.exists() and (KOKORO_MODELS / "voices-v1.0.bin").exists(),
