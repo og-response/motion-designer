@@ -1,6 +1,7 @@
 """An original great shark, 9 m long, nose at x=0 facing +X, rigged so every bone is put on a path.
 
-    s = Shark(gape=.46); s.follow(spine, n)          # spine(t, back) -> points `back` metres behind the nose; swing the rear part sideways to swim. scale: s.rig.scale
+    s = Shark(gape=.46); s.follow(spine, n)          # spine(t, back) -> points `back` metres behind the nose; swing the rear part sideways to swim. s.follow(spine, n, size=3.4): 31 m long
+    for m in s.materials: world.fog(m)              # what is far must fade; Shark(wet=True) for rain and sea
 """
 import math, numpy as np, bpy
 from surf import *; import mats
@@ -110,8 +111,10 @@ def me_up(m):
 
 
 class Shark:
-    def __init__(s, gape=.46):
+    def __init__(s, gape=.46, wet=False):
         import kit
-        s.kit, s.objects = kit, kit.model('shark', gape_angle=gape); s.rig = next(o for o in s.objects if o.type == 'ARMATURE'); s.body = [o for o in s.objects if o.type == 'MESH']; s.hide = next(m for o in s.body for m in o.data.materials if m.name.startswith('Shark'))
+        s.kit, s.objects = kit, kit.model('shark', gape_angle=gape); s.rig = next(o for o in s.objects if o.type == 'ARMATURE'); s.body = [o for o in s.objects if o.type == 'MESH']; s.materials = list({m for o in s.body for m in o.data.materials}); s.hide = next(m for m in s.materials if m.name.startswith('Shark'))
+        if wet:
+            for k, v in (('Coat Weight', .7), ('Coat Roughness', .20), ('Roughness', .36)): s.hide.node_tree.nodes['Principled BSDF'].inputs[k].default_value = v
 
-    def follow(s, spine, n, first=0): s.kit.follow(s.rig, spine, BONES, n, first); return s
+    def follow(s, spine, n, first=0, size=1.): s.kit.follow(s.rig, spine, BONES, n, first, size); return s

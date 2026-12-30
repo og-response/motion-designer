@@ -52,6 +52,11 @@ class Sound:
         e = s.env((0, 0), (a, 0), (a + (b - a) * .6, .5), (b - .10, 1.), (b, 0), (s.T, 0)); ph = 2 * math.pi * np.cumsum(30 + 26 * np.clip((s.t - a) / (b - a), 0, 1) ** 2) / SR; s.put(np.sin(ph) + .5 * np.sin(2.01 * ph), 0, .24 * e * gain); s.wide(180, 1300, np.maximum(e, 0) ** 3, 0, .16 * gain); return e
     def boom(s, at, pan=0., gain=1.):
         d = (s.t - at) % s.T; s.put(np.sin(2 * math.pi * (27 * d + 9.2 * (1 - np.exp(-d / .20)))) * s.hit(at, .85), 0, .64 * gain); s.wide(55, 800, s.hit(at, .55), pan, 1.15 * gain); s.wide(1000, 7500, s.hit(at, 1.1), pan, .24 * gain); s.wide(3000, 13000, s.hit(at + .05, 1.6) * (1 + 8 * s.band(6, 24)), pan, .075 * gain)
+    def rain(s, e=1., roof=1., gain=1.):
+        """Rain all round, and single drops of every size on the roof over the microphone. e: how much of it reaches us (a curve: less while something huge passes overhead)."""
+        for lo, hi, g in ((900, 5200, .050), (4200, 12500, .030), (160, 700, .034)): s.wide(lo, hi, e * (1 + .22 * s.drift), 0, g * gain)
+        for rate, lo, hi, pan, g in ((420, 700, 5200, -.35, .016), (380, 900, 6500, .4, .014), (46, 260, 1500, .05, .020)):
+            n = int(rate * s.T); x = np.zeros(s.n); np.add.at(x, s.rng.integers(0, s.n, n), s.rng.lognormal(0, .9, n) * s.rng.choice([-1, 1], n)); x = s.filter(x, lo, hi, 2); s.put(x / x.std() * e, pan, g * roof * gain)
     def pour(s, e, pan=0., gain=1.): s.wide(900, 7000, e * (1 + .5 * s.drift), pan, .085 * gain); s.wide(30, 110, e, 0, .55 * gain)
     def roar(s, a, b, pan=0., pitch=41., gain=1., breath=None, echo=((.19, .34, -.8), (.31, .26, .8), (.52, .15, -.4))):
         """A throat the size of a house, from a to b. breath: its loudness, 0..1, as s.env(...). echo: (seconds, how loud, side): what comes back from the hills."""

@@ -668,6 +668,16 @@ class Reel(unittest.TestCase):
         self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", self.folder, timeout=600).stdout, r"sound 16\.000s: peak 0\.\d+, joint 0\.0")
         self.assertEqual(wav_frames(self.folder / "audio/mix.wav"), (16 * 44100, 44100))
 
+    def test_the_street(self):
+        folder = new_film("street", "street")
+        p = run("node", SCRIPTS / "blender.mjs", "try", folder, "street", "12,200", "--scale", 15, "--spp", 2, timeout=600)
+        self.assertIn("2 of 288 frames", p.stdout)
+        a, b = (sorted((folder / "cache/try/street").glob(f"*{f}*.png"))[0] for f in ("0012", "0200"))
+        w, h = png_size(a)
+        warmth = lambda p: sum(c[0] - c[2] for c in (pixel(p, int(w * x / 100), int(h * y / 100)) for x in range(35, 66, 5) for y in range(5, 40, 5))) / 49
+        self.assertGreater(warmth(b), warmth(a) + 4, "the lamps light a belly where the cold sky was")
+        self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", folder, timeout=600).stdout, r"sound 12\.000s: peak 0\.\d+, joint 0\.0")
+
     def test_finish_makes_the_file_and_stops_early_when_something_is_wrong(self):
         folder = new_film("finish", "reel")
         scenes, sound = folder / "src/scenes.js", folder / "src/blender/sound.py"
@@ -697,7 +707,7 @@ def ball(n):
 
     def test_every_world_at_its_hours(self):
         folder = new_film("worlds", "reel")
-        shots = [("sand", "Desert", "day"), ("sea", "Sea", "afterglow"), ("night", "Sea", "night"), ("street", "City", "night")]
+        shots = [("sand", "Desert", "day"), ("sea", "Sea", "afterglow"), ("night", "Sea", "night"), ("street", "City", "dusk")]
         scenes = folder / "src/scenes.js"
         scenes.write_text(re.sub(r'"shots": \[.*\]\n', '"shots": ' + json.dumps([[name, 1] for name, _, _ in shots]) + "\n", scenes.read_text("utf-8")), "utf-8")
         (folder / "src/blender/shots.py").write_text("from kit import *\nfrom desert import Desert\nfrom sea import Sea\nfrom city import City, Rain\n" + "".join(f"""

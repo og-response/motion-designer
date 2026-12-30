@@ -5,7 +5,7 @@ For "make a video like this one", "a car chased by a giant worm", "a shark over 
 **The request is the go-ahead.** Say the plan in five lines (idea, world and hour, what happens when, length and size, how long the render takes) and work to the end. Stop only for something to install, to pay for, or a right you do not have.
 
 ```bash
-bash $SKILL_DIR/scripts/new_film.sh film reel              # a finished reel to change: story.py (what happens when), shots.py (the things), sound.py, scenes.js (the cut)
+bash $SKILL_DIR/scripts/new_film.sh film reel|street       # a finished film to change: story.py (what happens when), shots.py (the things), sound.py, scenes.js (the cut)
 node $SKILL_DIR/scripts/blender.mjs model film car         # a model from four sides: car, worm, shark, or a module of your own with build()
 node $SKILL_DIR/scripts/blender.mjs try film chase 17,60,150,230,300,385,440,478 --scale 45 --spp 24 --cols 4       # the whole story on one sheet, half a minute
 node $SKILL_DIR/scripts/blender.mjs sound film             # audio/mix.wav from the story's own numbers
@@ -13,14 +13,16 @@ node $SKILL_DIR/scripts/blender.mjs finish film name       # in the background: 
 node $SKILL_DIR/scripts/render.mjs sheet film/out/name.mp4 out.png 4,4.2,4.4       # any moments of the finished file
 ```
 
+Start from the nearer of the two and change it: **reel** is open country (a desert after sunset, a car, something huge on the horizon, the joint of the loop buried in dust); **street** is a town in the rain at night, filmed by hand from the car ahead (shops, signs, wires, people, a shark overhead, an exact loop without a joint).
+
 ## What is in the box
 
 | | |
 |---|---|
-| Worlds | `desert.py`, `sea.py`, `city.py` (a wet street at night, `Rain`); any other on `air.py`, which has the sky, its light and the haze. Hours: `afterglow`, `dusk`, `day`, `night` |
+| Worlds | `desert.py`, `sea.py`, `city.py` (a wet street, `Rain`) with `town.py` (what makes it a street somebody lives in; signs in the language of the place); any other on `air.py`, which has the sky, its light and the haze. Hours: `afterglow`, `dusk`, `day`, `night`, `rain` |
 | Heroes | `car.py` (text, paint, rims, wing), `worm.py`, `shark.py`; `people.py`; your own with `surf.py` (surfaces from curves) and `mats.py` |
 | Air | `dust.py`: dust, sand, spray, snow; `scale=8` for what a tower throws up |
-| Sound | `foley.py`: engine, tyres, wind, grinding, a boom, falling sand, a roar, a rush, a drone |
+| Sound | `foley.py`: engine, tyres, wind, grinding, a boom, falling sand, a roar, a rush, rain, a drone |
 
 What is missing, build: a new hero is one module with `build()`, a new world one class on `World`. Their docstrings are the manual; read the top of a file, not all of it.
 
@@ -51,6 +53,15 @@ Bright sun (`dusk`, `day`) is right when the user asks for it; then the model is
 ## The loop
 
 The hero stays at the origin and the world slides past, so nothing has to come back. The joint lies where something fills the lens (`S.veil`). `CUT` plays the shot twice: from a clear frame to the joint, then from frame 0 with a `melt` of 10 frames. What is born before the joint must still be in the air after it: `Dust(lap=T)`.
+
+Or there is no joint at all: everything in the film repeats after T. The drive is a whole number of `BLOCK`s, `Rain(loop=T)`, `Dust(lap=T)`, and the hand that holds the camera shakes in whole waves (`wave` in the street's `story.py`; the `shake` of `kit.camera` does not repeat).
+
+## At night in the rain
+
+- **The sky is not black**: hour `rain`, a low cloud lit by the town, a little brighter near the roofs. Towers and beasts fade into it (`c.haze(m)` for every material you add).
+- **The light is on the ground**: lamps, shop windows and signs matter for what they do to wet asphalt and paint. `wet=.7`, dark paint, a camera low enough to see the reflections.
+- **A phone filmed it**: a wide lens, small quick shakes, the tilt comes late when something appears overhead.
+- **What passes over takes the rain with it**: the drops stop, a low pressure rises, water runs off it.
 
 ## Modelling
 

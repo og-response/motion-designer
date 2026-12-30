@@ -152,13 +152,13 @@ def word_mesh(text, wide, high, m, font=None, slant=0):
     me.materials.clear(); me.materials.append(M[m]); return me
 
 
-def lamp(where, to, size, watts, color=(1, .93, .84), only=None):
+def lamp(where, to, size, watts, color=(1, .93, .84), only=None, shine=False):
     """A soft light at `where`, turned to `to`. Large and near is soft, small is hard. Light the picture from behind and the side; the camera's side stays darker.
-    only: objects it shines on, and nothing else: lifts a dark hero out of a low sun without a second shadow on the ground."""
+    only: objects it shines on, and nothing else: lifts a dark hero out of a low sun without a second shadow on the ground; shine=True: wet skin and paint mirror it too."""
     l = bpy.data.lights.new("lamp", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y = size if hasattr(size, "__len__") else (size, size); l.energy, l.color = watts, color
     o = put(bpy.data.objects.new("lamp", l)); w = Vector(where); o.matrix_world = Matrix.Translation(w) @ (Vector(to) - w).to_track_quat("-Z", "Y").to_matrix().to_4x4(); o.visible_camera = False; LIGHTS.append(o)
     if only:
-        c = bpy.data.collections.new("only"); o.light_linking.receiver_collection = c; o.visible_glossy = o.visible_volume_scatter = False
+        c = bpy.data.collections.new("only"); o.light_linking.receiver_collection = c; o.visible_glossy, o.visible_volume_scatter = shine, False
         for q in only: c.objects.link(q)
     return o
 

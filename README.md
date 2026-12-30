@@ -117,7 +117,7 @@ numbers instead of adjectives.
 | direction | three ideas, one choice; a shot list; a look taken from one physical world, not from a preset of effects |
 | pictures | `image.mjs` makes a set of pictures in one style through Codex (ChatGPT) or Gemini, or in your signed-in browser, cuts subjects out and lays them in depth |
 | music | `score.mjs` writes an original score from a page of JSON in seconds; or your track is cut to the bar and the frame; or ACE-Step makes a recorded-sounding one. Small synthesised sounds sit on the actions |
-| reels | a finished cinematic scene to change with a prompt: deserts, seas and wet streets at four hours of the day, a car, a worm, a shark, sand, spray and rain, a camera, and sound from the same numbers as the picture |
+| reels | two finished cinematic films to change with a prompt, a desert after sunset and a street in the rain; deserts, seas and towns at five hours of the day, a car, a worm, a shark, sand, spray and rain, and sound from the same numbers as the picture |
 | 3D | with Blender 5 on the computer: shots modelled, moved and lit in code; a flat draft of the whole cut within minutes, smoke, sparks, cloth and figures with a skeleton, and a check for missing and odd frames |
 | finish | one pass on the graphics chip: grade, halation, grain, light, and transitions through the camera, all functions of time |
 | voiceover | lines on the timeline in a local voice (Kokoro or Chatterbox, `say` for drafts), mixed at −16 LUFS over ducked music |
@@ -154,7 +154,7 @@ does them: small items floating in a dark void, purple gradients, everything fad
 skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
   reference/     brief, types, look, motion, effects, pictures, music, voiceover, phone, desktop, capture, checking, rights, setup
-  templates/     the shared engine and starters: reel, blender, blank, mobile, desktop, story, overlay, cover
+  templates/     the shared engine and starters: reel, street, blender, blank, mobile, desktop, story, overlay, cover
   scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
