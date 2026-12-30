@@ -9,7 +9,8 @@ bash $SKILL_DIR/scripts/new_film.sh film reel              # a finished reel to 
 node $SKILL_DIR/scripts/blender.mjs model film car         # a model from four sides: car, worm, shark, or a module of your own with build()
 node $SKILL_DIR/scripts/blender.mjs try film chase 17,60,150,230,300,385,440,478 --scale 45 --spp 24 --cols 4       # the whole story on one sheet, half a minute
 node $SKILL_DIR/scripts/blender.mjs sound film             # audio/mix.wav from the story's own numbers
-node $SKILL_DIR/scripts/blender.mjs finish film name       # in the background: every frame, the sound, the checks, out/name.mp4
+node $SKILL_DIR/scripts/blender.mjs finish film name       # in the background: every frame, the sound, the checks, out/name.mp4 and a sheet of it, out/name.png
+node $SKILL_DIR/scripts/render.mjs sheet film/out/name.mp4 out.png 4,4.2,4.4       # any moments of the finished file
 ```
 
 ## What is in the box
@@ -45,7 +46,7 @@ Bright sun (`dusk`, `day`) is right when the user asks for it; then the model is
 3. **One sheet of the whole story**, small and rough. Fix framing and timing here; it costs a minute.
 4. **One frame large**, beside the reference. Light, colour, dust, then the model.
 5. **The whole film small** (`render film --scale 30 --spp 12`), and watch it: jumps, flicker, the loop. Then `finish … --again` for the real one.
-6. **Look at the finished file**, not at the frames.
+6. **Look at the finished file**, not at the frames: the sheet `finish` leaves beside it.
 
 ## The loop
 

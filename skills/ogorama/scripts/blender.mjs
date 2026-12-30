@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { home, openPage, which } from "./cdp.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const USAGE = `usage: blender.mjs finish <film-dir> [name] [--again]  all of it: the frames still missing, the sound, the checks, out/<name>.mp4
+const USAGE = `usage: blender.mjs finish <film-dir> [name] [--again]  all of it: the frames still missing, the sound, the checks, out/<name>.mp4 and a sheet of it, out/<name>.png
        blender.mjs model  <film-dir> <module>            car, worm, shark or your own: what its build() makes, from four sides on one sheet
        blender.mjs sound  <film-dir>                     src/blender/sound.py -> audio/mix.wav, over audio/edit.wav when there is music
        blender.mjs try    <film-dir> <shot> <frames> [--flat] [--scale 33] [--spp 14] [--cols 4]     test frames on one sheet
@@ -137,6 +137,7 @@ async function main() {
     run("blender.mjs", "render", dir, ...(scale ? ["--scale", scale] : []), ...(spp ? ["--spp", spp] : []), ...(again ? ["--again"] : [])); run("blender.mjs", "check", dir);
     if (existsSync(join(dir, "src/blender/sound.py"))) await sound(dir, cut);
     run("check.mjs", page); run("render.mjs", "video", page, mp4, ...(existsSync(mix) ? ["--audio", mix] : []), "--final", "--cinema"); run("render.mjs", "verify", page, mp4, "--final");
+    run("render.mjs", "sheet", mp4, mp4.replace(/mp4$/, "png"));
     return console.log(mp4);
   }
 

@@ -2,12 +2,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { aacTrack, closeSound } from "./audio.mjs";
-import { openFilm, setting } from "./cdp.mjs";
+import { openFilm, openPage, setting } from "./cdp.mjs";
 import { readMp4, videoEntry, writeMp4 } from "./mp4.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage: render.mjs video  <page.html> <out.mp4> [--audio file] [--final] [--from s] [--to s]
        render.mjs sheet  <page.html> <out.png> <from> <to> <step> | <t1,t2,...>  [--width 300] [--fresh 2] [--phone]
+       render.mjs sheet  <film.mp4> <out.png> [the same]    the finished file, as a viewer gets it
        render.mjs stills <page.html> <out-dir> <t1,t2,...> [--scale 2]
        render.mjs cover  <page.html> <out.png> [t]          a cover in full size and as a feed shows it
        render.mjs verify <page.html> <rendered.mp4>
@@ -102,7 +103,21 @@ async function video() {
   } finally { await page.close(); }
 }
 
+// The finished file itself, as a viewer gets it: 18 moments, or those that are asked for.
+async function sheetOfFile(file, to, spec) {
+  const { video: v } = readMp4(readFileSync(file)), [a, b, step] = spec.map(Number), rate = v.samples.length / v.seconds, tall = v.height > v.width;
+  const times = String(spec[0]).includes(",") ? spec[0].split(",").map(Number) : step > 0 ? Array.from({ length: Math.floor((b - a) / step + 1e-9) + 1 }, (_, i) => a + i * step) : Array.from({ length: 18 }, (_, i) => (v.seconds * i) / 18);
+  const tiles = times.map((t) => ({ url: `${pathToFileURL(resolve(file)).href}#t=${((Math.floor(t * rate + 1e-6) + 0.5) / rate).toFixed(4)}`, name: `${t.toFixed(2)}s` })), across = Math.min(tiles.length, tall ? 9 : 6), page = await openPage(pathToFileURL(join(here, "inpage/frames.js")).href);
+  try {
+    await page.evaluate(readFileSync(join(here, "inpage/frames.js"), "utf8"));
+    const made = await page.evaluate(`FRAMES.sheet(${JSON.stringify(tiles)}, ${across}, ${Math.floor(1980 / across) - 6})`);
+    mkdirSync(dirname(resolve(to)), { recursive: true }); writeFileSync(to, Buffer.from(made.png, "base64"));
+    console.log(`${to}  (about ${made.tokens} tokens to look at)`);
+  } finally { await page.close(); }
+}
+
 async function sheet() {
+  if (/\.mp4$/i.test(input)) return sheetOfFile(input, out, rest);
   const [a, b, step] = rest.map(Number), times = [];
   if (String(rest[0]).includes(",")) times.push(...rest[0].split(",").map(Number));
   else if (step > 0) for (let k = 0, t = a; t <= b + 1e-9; t = a + ++k * step) times.push(t);
