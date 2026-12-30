@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../skills/motion-designer" && pwd)"
+skill="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../skills/ogorama" && pwd)"
 bash "$skill/scripts/new_film.sh" film mobile > /dev/null
 python3 - <<'EOF'
 from pathlib import Path

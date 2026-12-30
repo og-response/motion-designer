@@ -10,7 +10,7 @@ city, the crowd, the smoke, the sparks and the flag. No downloaded models, no st
 The music, the engines, the crowd and the radio voices are computed too, without samples.
 
 The parts of it that any film can use are now the skill's 3D route: `new_film.sh <dir> blender` starts a film with
-them, and [blender.md](../../skills/motion-designer/reference/blender.md) has the way of working and the mistakes this
+them, and [blender.md](../../skills/ogorama/reference/blender.md) has the way of working and the mistakes this
 race taught. The race's own cars and circuit are not in this repository.
 
 The series, the teams and the drivers are made up. The film is not connected with any real championship.

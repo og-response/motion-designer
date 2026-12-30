@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 film="$(cd "$(dirname "$0")/.." && pwd)"
-scripts="$film/../../skills/motion-designer/scripts"
+scripts="$film/../../skills/ogorama/scripts"
 page="${1:?usage: render_parallel.sh <page.html> <name> <seconds> <audio> [parts]}"
 name="${2:?}"
 seconds="${3:?}"

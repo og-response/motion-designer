@@ -59,7 +59,7 @@ mixed over the music at −16 LUFS. Its output carries Resemble's inaudible wate
 ## Build it again
 
 ```bash
-S=../../skills/motion-designer/scripts
+S=../../skills/ogorama/scripts
 open src/index.html
 node $S/check.mjs src/index.html
 node $S/render.mjs video src/index.html out/motion-designer.mp4 --audio audio/edit.m4a --scale 2

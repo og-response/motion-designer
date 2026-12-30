@@ -1,25 +1,33 @@
-# motion-designer
+# ogorama
 
-An agent skill for Claude Code and Codex that makes short videos on its own, from the idea to the finished file:
-launch films and trailers for apps and games, titles, kinetic type, explainers, data videos, music videos, graphics
-over footage, covers and thumbnails, and, with Blender, action films modelled and animated in 3D. It directs the
-film, makes the pictures it is missing with ChatGPT or Gemini, writes the music, times every move to it, checks
-every frame in code and renders to MP4.
+Describe a video in one line and get the finished file. Ogorama is an agent skill for Claude Code and Codex that
+makes videos on its own, by code: cinematic 3D reels of things nobody could film, launch films and trailers for apps
+and games, titles, kinetic type, explainers, data and music videos, graphics over footage, covers and thumbnails.
+It directs the film, models what is in it, makes the pictures it is missing, writes the music and the sounds, times
+every move to them, checks every frame in code and renders to MP4.
 
-Everything runs on what a developer's Mac already has: Chrome, Node and Python. No video tools, no packages, no
-model downloads. Only the 3D films need one more program, Blender.
+<a href="examples/behind-you/preview.mp4"><img src="examples/behind-you/poster.jpg" width="340" alt="Behind You: a car, a desert after sunset, and what stands up out of the sand"></a> <a href="examples/look-up/preview.mp4"><img src="examples/look-up/poster.jpg" width="340" alt="Look Up: a black car on a wet street at night, and a shark between the houses above it"></a>
+
+[Behind You](examples/behind-you), directed in a few chat messages, and [Look Up](examples/look-up), which began as one line.
+Both are seamless loops, and all of it is computed: the cars, the worm, the shark, the town, the dust, the rain, the light and
+the sound. No downloaded models, no footage, no generated video.
+
+Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No
+video tools, no packages, no model downloads. Only the 3D films need one more program, Blender.
+
+Until version 3 it was called motion-designer; [what that changes](#update).
 
 [![Lights Out, a night race in one minute](examples/lights-out/poster.jpg)](examples/lights-out/preview.mp4)
 
 Lights Out: a whole night race in one minute, every car, spark and engine note made by code in Blender and Python.
 What it taught is now the skill's 3D route. [How it was made](examples/lights-out).
 
-[![The motion-designer launch film](docs/launch-film/poster.jpg)](docs/launch-film/preview.mp4)
+[![The skill's launch film](docs/launch-film/poster.jpg)](docs/launch-film/preview.mp4)
 
-This is the skill's own launch film, made with the skill in one Claude Code session. The music was generated
+The skill's own launch film, made with it in one Claude Code session under its first name. The music was generated
 on the same Mac with ACE-Step and the voice with Chatterbox. [How it was made](docs/launch-film).
 
-[![The motion-designer showreel](docs/showreel/poster.jpg)](docs/showreel/preview.mp4)
+[![The skill's showreel](docs/showreel/poster.jpg)](docs/showreel/preview.mp4)
 
 And its showreel: 45 seconds of motion design, how the skill works and three films made with it, cut to an
 original track made on the same Mac. [How it was made](docs/showreel).
@@ -36,36 +44,36 @@ All the films and how it works are also on the site: [designer.ostinos.com](http
 Click a poster to watch with sound. Each folder has the film's beat map and how it was made. Rolyn and Oryn
 carry their sources; the story film is the demo in the story template.
 
-Also in the folder: [Oryn showreel](examples/oryn-reel), a 60 s cut created with the motion-designer skill in a Claude Code session.
+Also in the folder: [Oryn showreel](examples/oryn-reel), a 60 s cut created with the ogorama skill in a Claude Code session.
 The [Lomi showreel](examples/lomi-reel) is a 30 s cut of the Lomi desktop app, made in a Claude Code session with
 [HyperFrames](https://github.com/heygen-com/hyperframes) rather than the skill.
 
 ## Install
 
-As a skill, where the command is `/motion-designer`:
+As a skill, where the command is `/ogorama`:
 
 ```bash
 npx skills add og-response/motion-designer
 ```
 
 As a Claude Code plugin from this repository's marketplace. Plugin commands carry the plugin's name, so there
-the command is `/motion-designer:motion-designer`:
+the command is `/ogorama:ogorama`:
 
 ```
 /plugin marketplace add og-response/motion-designer
-/plugin install motion-designer@motion-designer
+/plugin install ogorama@motion-designer
 ```
 
-For Codex, the same skill goes into its skills folder, where `$motion-designer` calls it:
+For Codex, the same skill goes into its skills folder, where `$ogorama` calls it:
 
 ```bash
 npx skills add og-response/motion-designer -g -a codex
 ```
 
 From a clone you can link the skill folder instead:
-`ln -s "$PWD/skills/motion-designer" ~/.claude/skills/motion-designer` (or `~/.codex/skills/motion-designer`).
+`ln -s "$PWD/skills/ogorama" ~/.claude/skills/ogorama` (or `~/.codex/skills/ogorama`).
 The skill names the few things that differ between agents (planning, helpers, looking at images) in
-[harness](skills/motion-designer/reference/harness.md).
+[harness](skills/ogorama/reference/harness.md).
 
 It needs Node 22+, Chrome and Python 3.9+, and installs nothing by itself: anything optional (a voice or a music
 model) is offered with its command and size, and installed only after a yes.
@@ -75,16 +83,23 @@ model) is offered with its command and size, and installed only after a yes.
 New versions land on `main`; nothing updates by itself. Pick the line for how you installed it:
 
 ```bash
-npx skills update motion-designer
+npx skills update ogorama
 ```
 
 As a Claude Code plugin, run `/plugin marketplace update motion-designer` in Claude Code, then restart it.
-From a clone, `git pull` in the clone; the linked skill folder follows it.
+From a clone, `git pull` in the clone and link the folder again: it is `skills/ogorama` now.
+
+**Coming from motion-designer.** The command is `/ogorama` now. The plugin moves over by itself with the update above; the
+marketplace keeps its name. With `npx skills`, add it once more and remove `motion-designer`. Settings called
+`MOTION_DESIGNER_…` and everything installed in `~/.cache/motion-designer` go on working, and so does every film
+folder, which carries its own engine.
 
 ## Use it
 
-Open your app's repository, type `/motion-designer` and say what you need:
+Type `/ogorama` and say what you need; for a film of your app, in its repository:
 
+- "A black car in the desert at dusk, and a giant worm comes out of the sand behind it. Vertical, a loop."
+- "Here is a reel I like. Make one of that quality, but at sea, with a shark."
 - "Make a 30-second launch film of this iOS app for our website."
 - "We launch the desktop app next week. Make a film of the real UI, with the transfer finishing on the drop."
 - "Make a 30-second story ad: the problem, our app, three features, and a sign-up button at the end."
@@ -94,14 +109,16 @@ Open your app's repository, type `/motion-designer` and say what you need:
 - "A one-minute night race with everything that happens in one, in Blender."
 - "I need a thumbnail for this video."
 
-It starts with a one-page brief: the idea, the world it lives in, and a shot list on beats with numbers instead of
-adjectives. After a yes it works to the end alone.
+A prompt that describes the video is enough: it says its plan in a few lines and works to the end alone. For a film
+about your product it starts with a one-page brief: the idea, the world it lives in, and a shot list on beats with
+numbers instead of adjectives.
 
 | Part | What it does |
 |---|---|
 | direction | three ideas, one choice; a shot list; a look taken from one physical world, not from a preset of effects |
 | pictures | `image.mjs` makes a set of pictures in one style through Codex (ChatGPT) or Gemini, or in your signed-in browser, cuts subjects out and lays them in depth |
 | music | `score.mjs` writes an original score from a page of JSON in seconds; or your track is cut to the bar and the frame; or ACE-Step makes a recorded-sounding one. Small synthesised sounds sit on the actions |
+| reels | two finished cinematic films to change with a prompt, a desert after sunset and a street in the rain; deserts, seas and towns at five hours of the day, a car, a worm, a shark, sand, spray and rain, and sound from the same numbers as the picture |
 | 3D | with Blender 5 on the computer: shots modelled, moved and lit in code; a flat draft of the whole cut within minutes, smoke, sparks, cloth and figures with a skeleton, and a check for missing and odd frames |
 | finish | one pass on the graphics chip: grade, halation, grain, light, and transitions through the camera, all functions of time |
 | voiceover | lines on the timeline in a local voice (Kokoro or Chatterbox, `say` for drafts), mixed at −16 LUFS over ducked music |
@@ -128,22 +145,22 @@ blur, runs the finish and hands the frame to Chrome's own hardware encoder. A 10
 ## Looks
 
 A look starts from a physical world the subject belongs to and fills in one sheet: ground, ink, accent, type, light,
-springs, camera, cuts. [Eight worked examples](skills/motion-designer/reference/styles.md) show how, from painted
+springs, camera, cuts. [Eight worked examples](skills/ogorama/reference/styles.md) show how, from painted
 cinema for games to an app's own colours. The skill also carries a list of things it never does unless a brand already
 does them: small items floating in a dark void, purple gradients, everything fading up from below, typed headlines.
 
 ## What's inside
 
 ```
-skills/motion-designer/
+skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
   reference/     brief, types, look, motion, effects, pictures, music, voiceover, phone, desktop, capture, checking, rights, setup
-  templates/     the shared engine and starters: blank, mobile, desktop, story, overlay, cover
-  scripts/       new_film, check, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, build_single, doctor
+  templates/     the shared engine and starters: reel, street, blender, blank, mobile, desktop, story, overlay, cover
+  scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
 evals/           behaviour evals for claude plugin eval
-examples/        Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
+examples/        Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
 docs/launch-film the skill's own film
 docs/showreel    the skill's showreel
 site/            the site, published to designer.ostinos.com by .github/workflows/pages.yml
@@ -151,8 +168,8 @@ site/            the site, published to designer.ostinos.com by .github/workflow
 
 ## Requirements
 
-`bash skills/motion-designer/scripts/doctor.sh` shows what this machine has. `install.sh <tool>` next to it
-installs one thing the usual way for the system: Homebrew on macOS, the package manager on Linux, WSL2 on
+`bash skills/ogorama/scripts/doctor.sh` shows what this machine has. `install.sh <tool>` next to it
+installs one thing the usual way for the system: Homebrew on macOS, the package manager on Linux, winget on
 Windows.
 
 | For | Needs |
@@ -162,10 +179,10 @@ Windows.
 | 3D films | Blender (`install.sh blender` after your yes, or [blender.org](https://www.blender.org/download/)) |
 | pictures | `codex` or `agy` signed in to your own account, or the browser; they spend that subscription's limits |
 | SF Symbols, cutting a subject out | Swift, on macOS |
-| recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`MOTION_DESIGNER_ACESTEP_URL`) |
+| recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`OGORAMA_ACESTEP_URL`) |
 | voiceover | macOS `say` for drafts; Chatterbox (`install.sh chatterbox`, about 4 GB, 8 GB with the Turbo sample) or Kokoro (`install.sh kokoro`, about 0.6 GB), each in its own environment |
 
-`MOTION_DESIGNER_HOME`, `~/.cache/motion-designer` by default, holds Chrome for Testing, the Chatterbox and
+`OGORAMA_HOME`, `~/.cache/ogorama` by default, holds Chrome for Testing, the Chatterbox and
 Kokoro environments and ACE-Step.
 
 ## Music
@@ -174,7 +191,7 @@ The repository has no music files. Without a track of yours, `score.mjs` writes 
 hits on the beats of the shot list, synthesised note by note, so it is original and exactly as long as the film.
 ACE-Step 1.5 (MIT) is there for a more recorded sound. The example videos carry their soundtracks as the licences
 allow, and each example says which track it uses and where to get it. There is also a list of
-[places to get music you may use](skills/motion-designer/reference/music-sources.md) and what their licences allow.
+[places to get music you may use](skills/ogorama/reference/music-sources.md) and what their licences allow.
 
 ## Tests
 
@@ -192,7 +209,8 @@ reason.
 ## License
 
 MIT for the skill, the templates and the example films' code. Rolyn, Oryn and Lomi are real apps by the author;
-Appname in the story film and the race in Lights Out are made up. Brand logos in the Rolyn example belong to their owners. Music: "Digital
-Clouds" by Alejandro Magaña (Mixkit License) in Rolyn, "Ethereal Pulse" by Surf House Productions (CC BY 4.0) in
+Appname in the story film, the race in Lights Out and the car and the beast in Behind You are made up. Brand logos in
+the Rolyn example belong to their owners. Music: "Digital Clouds" by Alejandro Magaña (Mixkit License) in Rolyn, "Ethereal Pulse" by Surf House Productions (CC BY 4.0) in
 Oryn, and original ACE-Step tracks in the story film, the skill's own film and its showreel. The Lomi showreel has an original
-score synthesized in code, and so do Lights Out's music, sounds and radio voices. Voices made with Chatterbox carry Resemble AI's inaudible watermark.
+score synthesized in code; the sound of Behind You and Lights Out, with its radio voices, is computed too. Voices made
+with Chatterbox carry Resemble AI's inaudible watermark.

@@ -16,7 +16,17 @@
     launch: {
       src: "../docs/launch-film/preview.mp4",
       poster: "../docs/launch-film/poster.jpg",
-      cap: "motion-designer, the skill's own launch film. The music is an original track made with ACE-Step, the voice is Chatterbox.",
+      cap: "The skill's own launch film, made under its first name. The music is an original track made with ACE-Step, the voice is Chatterbox.",
+    },
+    worm: {
+      src: "../examples/behind-you/preview.mp4",
+      poster: "../examples/behind-you/poster.jpg",
+      cap: "Behind You, a seamless loop made with ogorama in Blender. The car, the worm, the dust and the sound are computed, with no downloaded models and no samples.",
+    },
+    street: {
+      src: "../examples/look-up/preview.mp4",
+      poster: "../examples/look-up/poster.jpg",
+      cap: "Look Up, an exact loop that began as one line of text. The town, the car, the shark, the rain and the sound are computed, with no downloaded models and no samples.",
     },
     rolyn: {
       src: "../examples/rolyn/preview.mp4",
@@ -36,12 +46,12 @@
     showreel: {
       src: "../docs/showreel/preview.mp4",
       poster: "../docs/showreel/poster.jpg",
-      cap: "motion-designer, the skill's own showreel. The music is an original track made with ACE-Step, the small sounds come from sfx.py.",
+      cap: "The skill's own showreel, made under its first name. The music is an original track made with ACE-Step, the small sounds come from sfx.py.",
     },
     reel: {
       src: "../examples/oryn-reel/preview.mp4",
       poster: "../examples/oryn-reel/poster.jpg",
-      cap: "Oryn showreel, created with the motion-designer skill in a Claude Code session. The music is an original score synthesized in code, with no samples.",
+      cap: "Oryn showreel, created with the ogorama skill in a Claude Code session. The music is an original score synthesized in code, with no samples.",
     },
     lomi: {
       src: "../examples/lomi-reel/preview.mp4",

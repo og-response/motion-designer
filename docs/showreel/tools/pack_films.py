@@ -8,7 +8,7 @@ from pathlib import Path
 
 film = Path(__file__).resolve().parent.parent
 repo = film.parent.parent
-scripts = repo / "skills/motion-designer/scripts"
+scripts = repo / "skills/ogorama/scripts"
 BOOT = "new URLSearchParams(location.search)"
 
 

@@ -14,13 +14,13 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / "skills/motion-designer"
+SKILL = ROOT / "skills/ogorama"
 SCRIPTS = SKILL / "scripts"
-TMP = Path(tempfile.mkdtemp(prefix="motion-designer-tests-"))
+TMP = Path(tempfile.mkdtemp(prefix="ogorama-tests-"))
 
 
 def run(*args, ok=True, timeout=600):
-    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run([str(a) for a in args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     if ok and p.returncode:
         raise AssertionError(f"{' '.join(map(str, args))} exited {p.returncode}\n{p.stdout}\n{p.stderr}")
     return p
@@ -33,7 +33,7 @@ def node_eval(code):
 def find_chrome():
     if not shutil.which("node"):
         return ""
-    return node_eval(f"import {{ CHROME }} from {json.dumps(str(SCRIPTS / 'cdp.mjs'))}; console.log(CHROME || '')").stdout.strip()
+    return node_eval(f"import {{ CHROME }} from {json.dumps((SCRIPTS / 'cdp.mjs').as_uri())}; console.log(CHROME || '')").stdout.strip()
 
 
 CHROME = find_chrome()
@@ -52,7 +52,7 @@ def check(page, *extra):
 
 def page_eval(page, expression):
     code = f"""
-import {{ openFilm }} from {json.dumps(str(SCRIPTS / 'cdp.mjs'))};
+import {{ openFilm }} from {json.dumps((SCRIPTS / 'cdp.mjs').as_uri())};
 const {{ page }} = await openFilm({json.dumps(str(page))});
 try {{ console.log(JSON.stringify(await page.evaluate({json.dumps(expression)}))); }} finally {{ await page.close(); }}
 """
@@ -173,7 +173,7 @@ class Skills(unittest.TestCase):
 
     @staticmethod
     def frontmatter(path):
-        text = path.read_text()
+        text = path.read_text("utf-8")
         head, body = text.split("---\n", 2)[1:]
         meta = {}
         for line in head.splitlines():
@@ -183,11 +183,11 @@ class Skills(unittest.TestCase):
 
     def test_every_skill_has_a_name_and_a_description_within_limits(self):
         skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
-        self.assertEqual([p.parent.name for p in skills], ["motion-designer"])
+        self.assertEqual([p.parent.name for p in skills], ["ogorama"])
         for path in skills:
             meta, body = self.frontmatter(path)
             self.assertEqual(meta["name"], path.parent.name)
-            for line in path.read_text().split("---\n", 2)[1].splitlines():
+            for line in path.read_text("utf-8").split("---\n", 2)[1].splitlines():
                 value = line.partition(": ")[2]
                 self.assertTrue(value.startswith('"') or ": " not in value, f"not valid YAML, quote it: {line[:60]}")
             self.assertGreater(len(meta["description"]), 200, path)
@@ -197,19 +197,19 @@ class Skills(unittest.TestCase):
     def test_links_between_documents_resolve(self):
         slug = lambda heading: re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-")
         for md in [*ROOT.glob("skills/**/*.md"), ROOT / "README.md"]:
-            for target, anchor in re.findall(r"\]\(([^)#\s]+)(?:#([^)]*))?\)", md.read_text()):
+            for target, anchor in re.findall(r"\]\(([^)#\s]+)(?:#([^)]*))?\)", md.read_text("utf-8")):
                 if "://" in target:
                     continue
                 path = md.parent / target
                 self.assertTrue(path.exists(), f"{md.relative_to(ROOT)} links to missing {target}")
                 if anchor:
-                    headings = {slug(h) for h in re.findall(r"^#+ (.+)$", path.read_text(), re.M)}
+                    headings = {slug(h) for h in re.findall(r"^#+ (.+)$", path.read_text("utf-8"), re.M)}
                     self.assertIn(anchor, headings, f"{md.relative_to(ROOT)} links to missing #{anchor} in {target}")
 
     def test_scripts_the_skills_call_exist(self):
         named = set()
         for md in ROOT.glob("skills/**/*.md"):
-            named |= set(re.findall(r"SKILL_DIR/scripts/([\w.]+)", md.read_text()))
+            named |= set(re.findall(r"SKILL_DIR/scripts/([\w.]+)", md.read_text("utf-8")))
         self.assertGreaterEqual(len(named), 10)
         for name in named:
             self.assertTrue((SCRIPTS / name).is_file(), name)
@@ -234,7 +234,7 @@ class Film(unittest.TestCase):
             self.assertTrue((self.dir / "src" / name).is_file(), name)
         for name in ["audio", "out", "dist"]:
             self.assertTrue((self.dir / name).is_dir(), name)
-        self.assertEqual((self.dir / ".gitignore").read_text().split(), ["out/", "audio/source/"])
+        self.assertEqual((self.dir / ".gitignore").read_text("utf-8").split(), ["out/", "audio/source/"])
 
     def test_new_film_never_overwrites_a_film(self):
         p = run("bash", SCRIPTS / "new_film.sh", self.dir, ok=False)
@@ -258,9 +258,9 @@ class Film(unittest.TestCase):
     def likeness(self, out, t, **options):
         """PSNR in dB between the rendered file and the film at t, by Chrome's decoder."""
         code = f"""
-import {{ studio }} from {json.dumps(str(SCRIPTS / 'render.mjs'))};
+import {{ studio }} from {json.dumps((SCRIPTS / 'render.mjs').as_uri())};
 const {{ page }} = await studio({json.dumps(str(self.page))}, {json.dumps(options)});
-try {{ console.log((await page.evaluate(`STUDIO.against("file://{out}", [{t}], {json.dumps(options)})`)).psnr[0]); }} finally {{ await page.close(); }}
+try {{ console.log((await page.evaluate(`STUDIO.against("{Path(out).as_uri()}", [{t}], {json.dumps(options)})`)).psnr[0]); }} finally {{ await page.close(); }}
 process.exit(0);
 """
         return float(node_eval(code).stdout.strip().splitlines()[-1])
@@ -274,12 +274,29 @@ process.exit(0);
         self.assertIn("PASS  size 1440x1440", p.stdout)
         self.assertIn("info  with sound", p.stdout)
 
+    def test_a_dark_film_keeps_its_colour_and_the_finished_file_shows_itself(self):
+        folder = new_film("dark", "blank")
+        page, out, picture = folder / "src/index.html", folder / "out/dark.mp4", folder / "out/dark.png"
+        scene = """film({ W: 480, H: 480, FPS: 30, BPM: 120, BEATS: 8, loop: false });
+function build(stage) { stage.innerHTML = '<div data-k="sky" class="full" style="background:rgb(42,39,41)"></div>'; collect(stage); }
+function apply(t) { $.sky.style.opacity = 1 - 0.02 * t; }
+function post() { return { grain: 0.04 }; }
+"""
+        (folder / "src/scenes.js").write_text(scene, "utf-8")
+        run("node", SCRIPTS / "render.mjs", "video", page, out, "--cinema")
+        self.assertRegex(run("node", SCRIPTS / "render.mjs", "verify", page, out).stdout, r"PASS  the colour of large areas holds \(at most [01]\.\d levels off")
+        self.assertIn(str(picture), run("node", SCRIPTS / "render.mjs", "sheet", out, picture, "0,1.5,3").stdout)
+        self.assertEqual(png_size(picture)[0], 3 * 660)
+        (folder / "src/scenes.js").write_text(scene.replace("42,39,41", "46,38,41"), "utf-8")
+        self.assertRegex(run("node", SCRIPTS / "render.mjs", "verify", page, out, ok=False).stdout, r"PASS  frames at .*\nFAIL  the colour of large areas holds .*--cinema")
+
     def test_supersampled_video_keeps_the_film_size(self):
         out = self.dir / "out/scaled.mp4"
         run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--scale", 2, "--from", 0.5, "--to", 0.7)
         v = probe(out)["video"]
         self.assertEqual((v["width"], v["height"], v["frames"]), (1440, 1440, 12))
 
+    @unittest.skipIf(os.name == "nt", "the slow Chrome of this test is a shell script")
     def test_a_chrome_slow_to_quit_does_not_fail_the_render(self):
         fake = TMP / "slow-chrome" / Path(CHROME).name
         fake.parent.mkdir()
@@ -290,13 +307,13 @@ mkdir "$profile/held" && touch "$profile/held/file" && chmod 500 "$profile/held"
 trap 'kill -KILL $chrome; sleep 1; chmod 700 "$profile/held"; exit' TERM
 "$REAL_CHROME" "$@" & chrome=$!
 wait $chrome
-""")
+""", "utf-8")
         fake.chmod(0o755)
         p = subprocess.run(["node", str(SCRIPTS / "render.mjs"), "stills", str(self.page), str(self.dir / "out/slow"), "0.5"],
                            capture_output=True, text=True, timeout=120, env={**os.environ, "CHROME": str(fake), "REAL_CHROME": CHROME})
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((self.dir / "out/slow/t0.500.png").is_file())
-        profiles = (fake.parent / "profiles").read_text().splitlines()
+        profiles = (fake.parent / "profiles").read_text("utf-8").splitlines()
         self.assertTrue(profiles)
         for profile in profiles:
             self.assertFalse(Path(profile).exists(), f"left behind: {profile}")
@@ -334,7 +351,7 @@ wait $chrome
     def test_single_file_is_self_contained_and_identical(self):
         dist = self.dir / "dist/film.html"
         run(sys.executable, SCRIPTS / "build_single.py", self.page, dist)
-        html = dist.read_text()
+        html = dist.read_text("utf-8")
         self.assertIn('src="data:audio/mp4;base64,', html)
         self.assertNotRegex(html, r'<script src=|<link rel="stylesheet"')
         p = check(self.page, "--dist", dist)
@@ -342,8 +359,8 @@ wait $chrome
         self.assertIn("matches the sources", p.stdout)
         silent = self.dir / "dist/film-silent.html"
         run(sys.executable, SCRIPTS / "build_single.py", self.page, silent, "--no-audio")
-        self.assertNotIn("data:audio", silent.read_text())
-        self.assertIn('<source src="">', silent.read_text())
+        self.assertNotIn("data:audio", silent.read_text("utf-8"))
+        self.assertIn('<source src="">', silent.read_text("utf-8"))
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
@@ -408,13 +425,13 @@ function build(stage) { stage.innerHTML = plane("far", DOT, { bleed: 1.1 }) + mo
 function apply(t) { planes({ far: 1 }, { x: MOVE * t, s: 1 }); motes($.air, t, { n: 20 }); }
 function post(t) { return blend({ grain: 0.05 }, { black: prog(t, 1.5, 0.3) }); }
 """
-        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "10"))
+        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "10"), "utf-8")
         p = check(page, "--quick")
         self.assertNotIn("Error", p.stdout + p.stderr)
         run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out", "0.5,1.9")
         self.assertGreater(sum(pixel(folder / "out/t0.500.png", 320, 180)), 200)
         self.assertLess(sum(pixel(folder / "out/t1.900.png", 320, 180)), 12)
-        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "90"))
+        (folder / "src/scenes.js").write_text(scenes.replace("MOVE", "90"), "utf-8")
         self.assertIn("give it a bleed of", check(page).stdout)
 
     def test_motion_blur_never_mixes_two_shots(self):
@@ -423,7 +440,7 @@ function post(t) { return blend({ grain: 0.05 }, { black: prog(t, 1.5, 0.3) }); 
         (folder / "src/scenes.js").write_text("""film({ W: 640, H: 360, BPM: 120, BEATS: 4, loop: false });
 function build(stage) { stage.innerHTML = '<div data-k="a" style="position:absolute;inset:0;background:#d02020"></div><div data-k="b" style="position:absolute;inset:0;background:#2020d0"></div>'; collect(stage); }
 function apply(t) { show($.b, t >= B(2) - 1e-6 && t < 1.003); }
-""")
+""", "utf-8")
         run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out", "0.48333333,0.5,1.0,1.01666667", "--blur", 8)
         red, blue = (208, 32, 32), (32, 32, 208)
         for name, colour in [("t0.483", red), ("t0.500", blue), ("t1.000", blue), ("t1.017", red)]:
@@ -437,7 +454,7 @@ function apply(t) { show($.b, t >= B(2) - 1e-6 && t < 1.003); }
 function build(stage) { stage.innerHTML = '<div style="width:1280px;height:720px;background:linear-gradient(90deg,#123,#c84)"></div>'; }
 function apply() {}
 function post() { return { grain: 0.1 }; }
-""")
+""", "utf-8")
         run("node", SCRIPTS / "render.mjs", "video", page, folder / "out/a.mp4")
         self.assertLess(probe(folder / "out/a.mp4")["video"]["kbps"], 1280 * 720 * 60 * 0.13 / 1000 * 1.35)
 
@@ -447,7 +464,7 @@ function post() { return { grain: 0.1 }; }
         (folder / "src/scenes.js").write_text("""film({ W: 960, H: 540, BPM: 120, BEATS: 2, loop: false });
 function build(stage) { stage.innerHTML = '<div data-k="b" style="position:absolute;left:0;top:0;width:200px;height:540px;background:repeating-linear-gradient(90deg,#fff 0 20px,#111 20px 40px)"></div>'; collect(stage); }
 function apply(t) { setT($.b, `translateX(${(t * 760).toFixed(2)}px)`); }
-""")
+""", "utf-8")
         run("node", SCRIPTS / "render.mjs", "video", page, out, "--final")
         for more in ([], ["--final"]):
             self.assertNotIn("FAIL", run("node", SCRIPTS / "render.mjs", "verify", page, out, *more).stdout)
@@ -480,7 +497,7 @@ function apply(t) { setT($.b, `translateX(${(t * 760).toFixed(2)}px)`); }
         (plain / "src/scenes.js").write_text("""film({ W: 640, H: 360, FPS: 30, BPM: 120, BEATS: 6 });
 function build(stage) { stage.innerHTML = '<div style="width:640px;height:360px;background:#2060c0"></div>'; }
 function apply() {}
-""")
+""", "utf-8")
         tone(plain / "audio/edit.wav", 3)
         run("node", SCRIPTS / "render.mjs", "video", plain / "src/index.html", footage, "--audio", plain / "audio/edit.wav")
         out = folder / "out/over.mp4"
@@ -496,7 +513,7 @@ function apply() {}
 def find_blender():
     if not shutil.which("node"):
         return ""
-    return node_eval(f"import {{ findBlender }} from {json.dumps(str(SCRIPTS / 'blender.mjs'))}; console.log(findBlender() || '')").stdout.strip()
+    return node_eval(f"import {{ findBlender }} from {json.dumps((SCRIPTS / 'blender.mjs').as_uri())}; console.log(findBlender() || '')").stdout.strip()
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
@@ -506,16 +523,16 @@ class ShotFrames(unittest.TestCase):
     def film(self, name):
         folder = new_film(name, "blender")
         scenes = folder / "src/scenes.js"
-        text = scenes.read_text().replace('"size": [1920, 1080]', '"size": [320, 180]').replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["a", 1], ["b", 1, 5]]')
+        text = scenes.read_text("utf-8").replace('"size": [1920, 1080]', '"size": [320, 180]').replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["a", 1], ["b", 1, 5]]')
         scenes.write_text(re.sub(r"function build[\s\S]*", """function build(stage) { stage.innerHTML = cutLayer(); collect(stage); }
 function apply(t) { showCut($.cut, t, CUT); }
-""", text))
+""", text), "utf-8")
         return folder
 
-    def frames(self, folder, kind, shot, numbers, colour):
+    def frames(self, folder, kind, shot, numbers, colour, size=(320, 180)):
         (folder / kind).mkdir(exist_ok=True)
         for f in numbers:
-            write_png(folder / kind / f"{shot}_{f:04d}.png", 320, 180, lambda x, y: colour(f, x, y))
+            write_png(folder / kind / f"{shot}_{f:04d}.png", *size, lambda x, y: colour(f, x, y))
 
     def test_check_names_what_is_missing_broken_or_odd(self):
         folder = self.film("frames-check")
@@ -529,6 +546,9 @@ function apply(t) { showCut($.cut, t, CUT); }
         self.assertRegex(p.stdout, r"WARN  a: frames unlike both neighbours: 6 at \d+,\d+\.")
         self.assertNotIn("WARN  b", p.stdout)
         self.assertIn("all 24 frames of the film are there", p.stdout)
+        self.frames(folder, "frames", "a", range(12), lambda f, x, y: (240, 240, 240) if f == 6 and x < 60 and y > 290 else (60 + 4 * f, 60, 90), (180, 320))
+        x, y = map(int, re.search(r"unlike both neighbours: 6 at (\d+),(\d+)\.", run("node", SCRIPTS / "blender.mjs", "check", folder).stdout).groups())
+        self.assertTrue(x < 60 and 285 < y < 320, (x, y))
         (folder / "frames/b_0009.png").write_bytes(b"cut short")
         p = run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False)
         self.assertEqual(p.returncode, 1)
@@ -546,11 +566,40 @@ function apply(t) { showCut($.cut, t, CUT); }
             got = pixel(folder / "out/st" / name, 160, 90)
             self.assertLess(sum(abs(a - b) for a, b in zip(got, want)), 12, (name, got))
 
+    def test_a_shot_melts_into_the_next(self):
+        folder = self.film("frames-melt")
+        scenes = folder / "src/scenes.js"
+        whole = scenes.read_text("utf-8")
+        scenes.write_text(whole.replace('["b", 1, 5]', '["b", 1, 5, 4]'), "utf-8")
+        self.assertIn("a: 0 of 16 frames", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stdout, "the shot before goes on under it")
+        self.frames(folder, "frames", "a", range(16), lambda f, x, y: (200, 0, 0))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (0, 0, 200))
+        page = folder / "src/index.html"
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", ",".join(f"{f / 24:.3f}" for f in (11, 13, 14, 17)))
+        red = [pixel(p, 160, 90)[0] for p in sorted((folder / "out/st").glob("t*.png"))]
+        self.assertEqual(len(red), 4)
+        self.assertGreater(red[0], 190)
+        self.assertTrue(190 > red[1] > red[2] > 20, red)
+        self.assertLess(red[3], 10)
+        scenes.write_text(whole.replace('["a", 1]', '["a", 1, 0, 4]'), "utf-8")
+        self.assertIn("cannot melt in", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
+
+    def test_the_joint_of_a_loop_made_of_frames(self):
+        folder = self.film("frames-loop")
+        scenes = folder / "src/scenes.js"
+        text = scenes.read_text("utf-8")
+        scenes.write_text(re.sub(r"film\(\{.*\}\);", "film({ W: CUT.size[0], H: CUT.size[1], FPS: CUT.fps, BPM: CUT.bpm, BEATS: cutBeats(CUT), loop: true });", text), "utf-8")
+        self.frames(folder, "frames", "a", range(12), lambda f, x, y: (60 + 6 * f, 60, 90))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (60 + 6 * (16 - f), 60, 90))
+        self.assertIn("PASS  the loop closes: the last frame runs on into the first", check(folder / "src/index.html").stdout)
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (132 + 4 * (f - 5), 60, 90))
+        self.assertIn("FAIL  the loop closes", check(folder / "src/index.html").stdout)
+
     def test_says_what_is_wrong_with_a_cut(self):
         folder = self.film("frames-cut")
         self.assertIn("the cut has no shot c; it has a, b", run("node", SCRIPTS / "blender.mjs", "render", folder, "c", ok=False).stderr)
         scenes = folder / "src/scenes.js"
-        scenes.write_text(scenes.read_text().replace('"fps": 24', "fps: 24"))
+        scenes.write_text(scenes.read_text("utf-8").replace('"fps": 24', "fps: 24"), "utf-8")
         self.assertIn("plain JSON", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
 
 
@@ -571,9 +620,9 @@ class BlenderFilm(unittest.TestCase):
         self.assertIn("2 of 24 frames", p.stdout)
         self.assertGreater(png_size(self.folder / "out/try-hit.png")[0], 1000)
         scenes = self.folder / "src/scenes.js"
-        whole = scenes.read_text()
+        whole = scenes.read_text("utf-8")
         self.addCleanup(scenes.write_text, whole)
-        scenes.write_text(whole.replace('["hit", 2]', '["hit", 0.25]'))
+        scenes.write_text(whole.replace('["hit", 2]', '["hit", 0.25]'), "utf-8")
         run("node", SCRIPTS / "blender.mjs", "render", self.folder, "hit", "--scale", 10, "--spp", 1)
         self.assertIn("nothing to do", run("node", SCRIPTS / "blender.mjs", "render", self.folder, "hit").stdout)
         self.assertEqual(png_size(self.folder / "frames/hit_0000.png"), (192, 108))
@@ -581,7 +630,7 @@ class BlenderFilm(unittest.TestCase):
     def test_people_smoke_sparks_and_cloth(self):
         folder = new_film("kit", "blender")
         scenes = folder / "src/scenes.js"
-        scenes.write_text(scenes.read_text().replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["all", 2]]'))
+        scenes.write_text(scenes.read_text("utf-8").replace('[["run", 4], ["hit", 2], ["end", 6]]', '[["all", 2]]'), "utf-8")
         (folder / "src/blender/shots.py").write_text("""from kit import *
 import people as P
 
@@ -593,13 +642,86 @@ def all(n):
     sparks("s", lambda t, r: ((1, 0, 1), (r.gauss(0, 3), 0, 4)), [(0, .5)], 30, n)
     smoke("d", (1, -1, 0), (3, 1, 2), [dict(at=lambda t: Vector((2, 0, .4)))], n, res=24)
     return lambda t: dict(at=(0, -6, 1.4), to=(0, 0, 1), lens=35, shake=.4)
-""")
+""", "utf-8")
         p = run("node", SCRIPTS / "blender.mjs", "try", folder, "all", "0,20", "--scale", 20, "--spp", 4)
         self.assertIn("smoke d: 25 frames baked", p.stdout)
-        (folder / "src/blender/shots.py").write_text("from kit import *\n@shot()\ndef all(n): return nothing\n")
+        (folder / "src/blender/shots.py").write_text("from kit import *\n@shot()\ndef all(n): return nothing\n", "utf-8")
         p = run("node", SCRIPTS / "blender.mjs", "try", folder, "all", "0", ok=False)
         self.assertEqual(p.returncode, 1)
         self.assertIn("name 'nothing' is not defined", p.stderr)
+
+
+@unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
+class Reel(unittest.TestCase):
+    """The cinematic starter: its models, its worlds, its sound."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("reel", "reel")
+
+    def test_its_picture_and_its_sound(self):
+        p = run("node", SCRIPTS / "blender.mjs", "try", self.folder, "chase", "60,440", "--scale", 15, "--spp", 2, timeout=600)
+        self.assertIn("2 of 490 frames", p.stdout)
+        a, b = (sorted((self.folder / "cache/try/chase").glob(f"*{f}*.png"))[0] for f in ("0060", "0440"))
+        w, h = png_size(a)
+        sky, ground = pixel(a, w // 4, int(h * .42)), pixel(a, w // 4, int(h * .9))
+        self.assertGreater(sum(sky), 4 * sum(ground), "after sunset the ground is far darker than the sky above it")
+        self.assertLess(max(sky) - min(sky), 110, "and its colours are quiet")
+        self.assertGreater(sum(pixel(a, w // 2, int(h * .25))) - sum(pixel(b, int(w * .55), int(h * .25))), 60, "something huge stands against the sky")
+        self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", self.folder, timeout=600).stdout, r"sound 16\.000s: peak 0\.\d+, joint 0\.0")
+        self.assertEqual(wav_frames(self.folder / "audio/mix.wav"), (16 * 44100, 44100))
+
+    def test_the_street(self):
+        folder = new_film("street", "street")
+        p = run("node", SCRIPTS / "blender.mjs", "try", folder, "street", "12,200", "--scale", 15, "--spp", 2, timeout=600)
+        self.assertIn("2 of 288 frames", p.stdout)
+        a, b = (sorted((folder / "cache/try/street").glob(f"*{f}*.png"))[0] for f in ("0012", "0200"))
+        w, h = png_size(a)
+        warmth = lambda p: sum(c[0] - c[2] for c in (pixel(p, int(w * x / 100), int(h * y / 100)) for x in range(35, 66, 5) for y in range(5, 40, 5))) / 49
+        self.assertGreater(warmth(b), warmth(a) + 4, "the lamps light a belly where the cold sky was")
+        self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", folder, timeout=600).stdout, r"sound 12\.000s: peak 0\.\d+, joint 0\.0")
+
+    def test_finish_makes_the_file_and_stops_early_when_something_is_wrong(self):
+        folder = new_film("finish", "reel")
+        scenes, sound = folder / "src/scenes.js", folder / "src/blender/sound.py"
+        s = re.sub(r'"shots": \[.*\]\n', '"shots": [["ball", 1]]\n', scenes.read_text("utf-8"))
+        self.assertIn("loop: true", s)
+        scenes.write_text(s.replace("loop: true", "loop: false"), "utf-8")
+        (folder / "src/blender/shots.py").write_text("""from kit import *
+from desert import Desert
+@shot(grade="dusk")
+def ball(n):
+    Desert(n); bpy.ops.mesh.primitive_uv_sphere_add(location=(0, 6, 2)); return lambda t: dict(at=(t, -8, 1.6), to=(0, 6, 2), lens=30)
+""", "utf-8")
+        sound.write_text("from foley import *\ndef make(s): s.engin(10)\n", "utf-8")
+        p = run("node", SCRIPTS / "blender.mjs", "finish", folder, "ball", "--scale", 20, "--spp", 2, ok=False, timeout=600)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("engin", p.stdout + p.stderr)
+        self.assertFalse(list(folder.glob("frames/*.png")), "no hour of rendering for a film whose sound cannot be made")
+        sound.write_text("from foley import *\ndef make(s): s.wind()\n", "utf-8")
+        p = run("node", SCRIPTS / "blender.mjs", "finish", folder, "ball", "--scale", 20, "--spp", 2, timeout=600)
+        self.assertNotIn("FAIL", p.stdout)
+        self.assertEqual((probe(folder / "out/ball.mp4")["video"]["width"], png_size(folder / "out/ball.png")[0] > 1000), (1080, True), p.stdout)
+
+    def test_a_sheet_of_a_model(self):
+        p = run("node", SCRIPTS / "blender.mjs", "model", self.folder, "shark", timeout=600)
+        self.assertIn("shark", p.stdout)
+        self.assertGreater(png_size(next((self.folder / "out").glob("*shark*.png")))[0], 1000)
+
+    def test_every_world_at_its_hours(self):
+        folder = new_film("worlds", "reel")
+        shots = [("sand", "Desert", "day"), ("sea", "Sea", "afterglow"), ("night", "Sea", "night"), ("street", "City", "dusk")]
+        scenes = folder / "src/scenes.js"
+        scenes.write_text(re.sub(r'"shots": \[.*\]\n', '"shots": ' + json.dumps([[name, 1] for name, _, _ in shots]) + "\n", scenes.read_text("utf-8")), "utf-8")
+        (folder / "src/blender/shots.py").write_text("from kit import *\nfrom desert import Desert\nfrom sea import Sea\nfrom city import City, Rain\n" + "".join(f"""
+@shot(grade="dusk")
+def {name}(n):
+    {world}(n, run=lambda t: 5 * t, hour="{hour}"); cam = lambda t: dict(at=(0, -8, 1.6), to=(0, 6, 2), lens=30)
+    {'Rain(n, eye=lambda t: cam(t)["at"])' if world == "City" else "pass"}
+    return cam
+""" for name, world, hour in shots), "utf-8")
+        for name, _, _ in shots:
+            self.assertIn("1 of", run("node", SCRIPTS / "blender.mjs", "try", folder, name, "3", "--scale", 15, "--spp", 2, timeout=600).stdout)
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
@@ -633,7 +755,7 @@ class StoryFilm(unittest.TestCase):
     def test_the_story_says_where_its_sounds_go(self):
         out = TMP / "story-cues.json"
         run("node", SCRIPTS / "render.mjs", "cues", self.page, out)
-        film = json.loads(out.read_text())
+        film = json.loads(out.read_text("utf-8"))
         times = [c["t"] for c in film["cues"]]
         self.assertEqual(times, sorted(times))
         self.assertTrue(all(0 <= t < film["frames"] / film["fps"] for t in times), times)
@@ -650,9 +772,9 @@ class BrokenFilms(unittest.TestCase):
     def broken(self, name, line, function="apply"):
         folder = new_film(name)
         scenes = folder / "src/scenes.js"
-        text, n = re.subn(rf"(function {function}\([^)]*\) {{\n)", lambda m: m[1] + "  " + line + "\n", scenes.read_text(), count=1)
+        text, n = re.subn(rf"(function {function}\([^)]*\) {{\n)", lambda m: m[1] + "  " + line + "\n", scenes.read_text("utf-8"), count=1)
         self.assertEqual(n, 1)
-        scenes.write_text(text)
+        scenes.write_text(text, "utf-8")
         return check(folder / "src/index.html")
 
     def test_randomness(self):
@@ -674,8 +796,8 @@ class BrokenFilms(unittest.TestCase):
     def test_a_frame_that_never_finishes_fails_instead_of_hanging(self):
         folder = new_film("endless")
         scenes = folder / "src/scenes.js"
-        scenes.write_text(scenes.read_text().replace("function apply(t) {\n", "function apply(t) {\n  if (t > 0.3) for (;;) {}\n", 1))
-        env = {**os.environ, "MOTION_DESIGNER_CDP_TIMEOUT": "3"}
+        scenes.write_text(scenes.read_text("utf-8").replace("function apply(t) {\n", "function apply(t) {\n  if (t > 0.3) for (;;) {}\n", 1), "utf-8")
+        env = {**os.environ, "OGORAMA_CDP_TIMEOUT": "3"}
         p = subprocess.run(["node", str(SCRIPTS / "render.mjs"), "video", str(folder / "src/index.html"), str(folder / "out/x.mp4"),
                             "--from", "0", "--to", "0.5"], capture_output=True, text=True, timeout=120, env=env)
         self.assertNotEqual(p.returncode, 0)
@@ -690,7 +812,7 @@ function build(stage) { stage.innerHTML = at(20, "Sideways", "width:180px;overfl
   + at(300, "First") + at(310, "Second") + `<div data-k="soon">${at(440, "Gone before anyone could read all of it")}</div>` + at(560, "Fine as it is")
   + `<div data-ui style="position:absolute;left:900px;top:0;width:200px;height:300px;overflow:hidden">${at(10, "Savings", "left:20px")}${at(270, "Next row", "left:0;font-size:40px")}</div>`; collect(stage); }
 function apply(t) { show($.soon, t > 1 && t < 1.5); }
-""")
+""", "utf-8")
         p = check(folder / "src/index.html")
         self.assertNotEqual(p.returncode, 0)
         for said in ['"Sideways" .* cut off', '"Half a line" .* cut off', '"First" and "Second" lie on each other', '"Gone before', 'half its letters .*"Savings"']:
@@ -705,7 +827,7 @@ function build(stage) { stage.innerHTML = `<svg viewBox="0 0 1280 720" style="po
   <text x="80" y="640" font-size="90" fill="#ffffff">Drawn as a shape</text></svg><div style="position:absolute;left:80px;top:150px;font-size:100px;color:#fff3dc;white-space:nowrap">Blue bounces</div>
   <div style="position:absolute;left:80px;top:380px;font-size:100px;color:#fff3dc">Easy to read</div>`; collect(stage); }
 function apply(t) {}
-""")
+""", "utf-8")
         p = check(folder / "src/index.html")
         self.assertNotEqual(p.returncode, 0)
         self.assertRegex(p.stdout, '"Blue bounces" .* melts into the picture')
@@ -715,7 +837,7 @@ function apply(t) {}
     def test_a_css_transition(self):
         folder = new_film("transition")
         css = folder / "src/film.css"
-        css.write_text(css.read_text() + "\n.card { transition: transform .3s ease; }\n")
+        css.write_text(css.read_text("utf-8") + "\n.card { transition: transform .3s ease; }\n", "utf-8")
         p = check(folder / "src/index.html")
         self.assertEqual(p.returncode, 1)
         self.assertRegex(p.stdout, r"FAIL  no clock, timer, randomness or CSS animation .*film\.css:\d+ a CSS transition")
@@ -733,7 +855,7 @@ class Assets(unittest.TestCase):
         film = new_film("assets")
         sym = film / "assets/sym"
         run("swift", SCRIPTS / "symbols.swift", sym, "plus@semibold", "creditcard.fill@medium")
-        manifest = json.loads((sym / "manifest.json").read_text())
+        manifest = json.loads((sym / "manifest.json").read_text("utf-8"))
         self.assertEqual(sorted(manifest), ["creditcard.fill@medium", "plus@semibold"])
         self.assertTrue(all(v["w"] > 0.5 and v["h"] > 0.5 for v in manifest.values()))
 
@@ -789,9 +911,9 @@ class Setup(unittest.TestCase):
         home = TMP / "lf-home"
         binary = home / "browsers/chrome-headless-shell/mac_arm-140.0.1/chrome-headless-shell-mac-arm64/chrome-headless-shell"
         binary.parent.mkdir(parents=True)
-        binary.write_text("")
-        code = f"import {{ installedBrowser }} from {json.dumps(str(SCRIPTS / 'cdp.mjs'))}; console.log(installedBrowser())"
-        p = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, env={**os.environ, "MOTION_DESIGNER_HOME": str(home)})
+        binary.write_text("", "utf-8")
+        code = f"import {{ installedBrowser }} from {json.dumps((SCRIPTS / 'cdp.mjs').as_uri())}; console.log(installedBrowser())"
+        p = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, env={**os.environ, "OGORAMA_HOME": str(home)})
         self.assertEqual(p.stdout.strip(), str(binary))
 
 
@@ -805,7 +927,7 @@ class Music(unittest.TestCase):
         cls.track = cls.dir / "track.wav"
         synth_track(cls.track)
         cls.printed = run(sys.executable, SCRIPTS / "beats.py", cls.track, "--json", cls.dir / "grid.json").stdout
-        cls.grid = json.loads((cls.dir / "grid.json").read_text())
+        cls.grid = json.loads((cls.dir / "grid.json").read_text("utf-8"))
 
     def test_tempo(self):
         self.assertAlmostEqual(self.grid["bpm"], BPM, delta=0.005, msg=self.printed)
@@ -844,7 +966,7 @@ class Music(unittest.TestCase):
         self.assertAlmostEqual(float(probe(f"{out}.m4a")["audio"]["seconds"]), frames / 60, delta=0.001)
 
         again = run(sys.executable, SCRIPTS / "beats.py", f"{out}.wav", "--json", self.dir / "edit.json").stdout
-        grid = json.loads((self.dir / "edit.json").read_text())
+        grid = json.loads((self.dir / "edit.json").read_text("utf-8"))
         bar = 4 * 60 / grid["bpm"]
         self.assertAlmostEqual(grid["bpm"], BPM, delta=0.02, msg=again)
         self.assertLess(min(grid["bar1"], bar - grid["bar1"]), 0.003, again)
@@ -870,11 +992,11 @@ class MusicGen(unittest.TestCase):
         self.spec = self.dir / "music.json"
         self.spec.write_text(json.dumps({"bpm": 120, "key": "D major", "seconds": 48, "takes": {
             "pop": {"seed": 7, "caption": "Instrumental indie pop, 120 BPM, a build and a drop, no vocals"},
-            "house": {"seed": 11, "caption": "Instrumental piano house, 120 BPM, no vocals"}}}))
+            "house": {"seed": 11, "caption": "Instrumental piano house, 120 BPM, no vocals"}}}), "utf-8")
 
     def gen(self, *takes, **env):
         return subprocess.run([sys.executable, SCRIPTS / "music_gen.py", self.spec, *takes], capture_output=True, text=True,
-                              timeout=120, env={**os.environ, "MOTION_DESIGNER_ACESTEP_URL": "", **env})
+                              timeout=120, env={**os.environ, "OGORAMA_ACESTEP_URL": "", **env})
 
     def test_makes_the_missing_takes_on_a_server(self):
         import http.server
@@ -931,7 +1053,7 @@ class MusicGen(unittest.TestCase):
         self.assertIn("house: kept", p.stdout)
 
     def test_says_where_ace_step_is_missing(self):
-        p = self.gen("pop", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace"))
+        p = self.gen("pop", OGORAMA_ACESTEP=str(TMP / "no-ace"))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("setup_music.sh", p.stderr)
 
@@ -943,18 +1065,18 @@ class MusicGen(unittest.TestCase):
     def test_says_what_a_planned_take_will_sound_like_without_planning_it_again(self):
         sys.path.insert(0, str(SCRIPTS))
         import music_gen
-        spec = json.loads(self.spec.read_text())
+        spec = json.loads(self.spec.read_text("utf-8"))
         cache = self.dir / "out/music"
         cache.mkdir(parents=True)
-        (cache / "pop.codes").write_text("<|audio_code_1|>")
+        (cache / "pop.codes").write_text("<|audio_code_1|>", "utf-8")
         hears = {"caption": "A light lo-fi groove with a soft kick.", "bpm": 120, "key": "D major", "vocals": False}
-        (cache / "pop.about.json").write_text(json.dumps({"asked": music_gen.asked(spec, "pop"), "hears": hears}))
-        p = self.gen("pop", "--plan-only", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace"))
+        (cache / "pop.about.json").write_text(json.dumps({"asked": music_gen.asked(spec, "pop"), "hears": hears}), "utf-8")
+        p = self.gen("pop", "--plan-only", OGORAMA_ACESTEP=str(TMP / "no-ace"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("pop: hears 120 BPM, D major: A light lo-fi groove with a soft kick.", p.stdout)
         spec["takes"]["pop"]["seed"] = 8
-        self.spec.write_text(json.dumps(spec))
-        self.assertIn("setup_music.sh", self.gen("pop", "--plan-only", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace")).stderr,
+        self.spec.write_text(json.dumps(spec), "utf-8")
+        self.assertIn("setup_music.sh", self.gen("pop", "--plan-only", OGORAMA_ACESTEP=str(TMP / "no-ace")).stderr,
                       "a changed seed plans again")
 
 
@@ -967,7 +1089,7 @@ class Score(unittest.TestCase):
 
     def score(self, name, **change):
         spec = TMP / f"{name}.json"
-        spec.write_text(json.dumps({**self.SPEC, **change}))
+        spec.write_text(json.dumps({**self.SPEC, **change}), "utf-8")
         return run("node", SCRIPTS / "score.mjs", spec, TMP / name, ok=False)
 
     def test_is_exactly_as_long_as_the_film_and_as_loud_as_asked(self):
@@ -1004,7 +1126,7 @@ class Pictures(unittest.TestCase):
         (folder / "art").mkdir(parents=True)
         shutil.copy(ROOT / "examples/rolyn/poster.jpg", folder / "art/a.png")
         plan = folder / "pictures.json"
-        plan.write_text(json.dumps({"look": "ink", "pictures": {"a": {"prompt": "x"}, "b": {"prompt": "y"}}}))
+        plan.write_text(json.dumps({"look": "ink", "pictures": {"a": {"prompt": "x"}, "b": {"prompt": "y"}}}), "utf-8")
         env = {**os.environ, "PATH": os.pathsep.join(str(p) for p in {Path(shutil.which("node")).parent, Path("/usr/bin"), Path("/bin")}), "HOME": str(TMP / "nobody")}
         self.assertIn("kept", run("node", SCRIPTS / "image.mjs", "make", plan, "a").stdout)
         if any(shutil.which(t, path=env["PATH"]) for t in ["codex", "agy"]):
@@ -1028,7 +1150,7 @@ class Sounds(unittest.TestCase):
         cls.cues = cls.dir / "cues.json"
         cls.cues.write_text(json.dumps({"fps": 60, "frames": 300, "bpm": 120, "cues": [
             {"sound": "pop", "t": 1.0, "note": 2}, {"sound": "whoosh", "t": 2.0, "pan": 0.5}, {"sound": "tick", "t": 3.0},
-            {"sound": "chime", "t": 3.5}]}))
+            {"sound": "chime", "t": 3.5}]}), "utf-8")
         tone(cls.dir / "bed.wav", 5)
         cls.printed = run(sys.executable, SCRIPTS / "sfx.py", cls.cues, "--key", "D major", "--music", cls.dir / "bed.wav",
                           "--out", cls.dir / "mix").stdout
@@ -1051,7 +1173,7 @@ class Sounds(unittest.TestCase):
 
     def test_refuses_a_sound_it_does_not_have(self):
         bad = self.dir / "bad.json"
-        bad.write_text(json.dumps({"fps": 60, "frames": 60, "cues": [{"sound": "kazoo", "t": 0.1}]}))
+        bad.write_text(json.dumps({"fps": 60, "frames": 60, "cues": [{"sound": "kazoo", "t": 0.1}]}), "utf-8")
         p = run(sys.executable, SCRIPTS / "sfx.py", bad, "--out", self.dir / "bad", ok=False)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("no sound 'kazoo'", p.stderr)
@@ -1076,7 +1198,7 @@ class Voiceover(unittest.TestCase):
     def speak(cls, name, lines, ok=True):
         spec = {"frames": cls.FRAMES, "fps": 60, "music": "audio/edit.wav", "out": "audio/voiceover-mix",
                 "backend": "say", "voices": {"narrator": {}}, "lines": lines}
-        (cls.dir / name).write_text(json.dumps(spec))
+        (cls.dir / name).write_text(json.dumps(spec), "utf-8")
         return run(sys.executable, SCRIPTS / "voiceover.py", cls.dir / name, ok=ok)
 
     def test_lines_start_where_the_script_puts_them(self):
@@ -1102,7 +1224,10 @@ class Voiceover(unittest.TestCase):
         self.assertIn("cannot fit before 1.60s", p.stderr)
 
 
-TTS_PYTHON = Path(os.environ.get("MOTION_DESIGNER_TTS_PYTHON", Path.home() / ".cache/motion-designer/chatterbox/bin/python"))
+sys.path.insert(0, str(SCRIPTS))
+from settings import HOME, setting, venv_python  # noqa: E402
+
+TTS_PYTHON = Path(setting("TTS_PYTHON", venv_python(HOME / "chatterbox")))
 
 
 @unittest.skipUnless(HAVE_BROWSER and TTS_PYTHON.exists(), "needs Chrome and the Chatterbox environment (scripts/setup_tts.sh)")
@@ -1115,17 +1240,17 @@ class Chatterbox(unittest.TestCase):
         spec = {"frames": 360, "fps": 60, "music": "audio/edit.wav", "out": "audio/mix", "backend": "chatterbox",
                 "voices": {"narrator": {"sample": "turbo", "exaggeration": 0.6, "cfg_weight": 0.4}},
                 "lines": [{"id": "n01", "start": 0.8, "voice": "narrator", "text": "Every coin, in plain view."}]}
-        (folder / "voiceover.json").write_text(json.dumps(spec))
+        (folder / "voiceover.json").write_text(json.dumps(spec), "utf-8")
         printed = run(sys.executable, SCRIPTS / "voiceover.py", folder / "voiceover.json", timeout=1800).stdout
-        takes = json.loads((folder / "out/voiceover/chatterbox/takes.json").read_text())
+        takes = json.loads((folder / "out/voiceover/chatterbox/takes.json").read_text("utf-8"))
         self.assertIn(takes["n01"]["seed"], (1, 2, 3))
         self.assertTrue((folder / "out/voiceover/chatterbox/narrator-voice.wav").is_file())
         self.assertEqual(wav_frames(folder / "audio/mix.wav"), (360 * 44100 // 60, 44100))
         self.assertGreater(float(re.search(r"voice (-?[\d.]+) dB above the music", printed)[1]), 10, printed)
 
 
-KOKORO_PYTHON = Path(os.environ.get("MOTION_DESIGNER_KOKORO_PYTHON", Path.home() / ".cache/motion-designer/kokoro/bin/python"))
-KOKORO_MODELS = Path(os.environ.get("MOTION_DESIGNER_KOKORO_MODELS", Path.home() / ".cache/motion-designer/kokoro/models"))
+KOKORO_PYTHON = Path(setting("KOKORO_PYTHON", venv_python(HOME / "kokoro")))
+KOKORO_MODELS = Path(setting("KOKORO_MODELS", HOME / "kokoro/models"))
 
 
 @unittest.skipUnless(HAVE_BROWSER and KOKORO_PYTHON.exists() and (KOKORO_MODELS / "voices-v1.0.bin").exists(),
@@ -1140,7 +1265,7 @@ class Kokoro(unittest.TestCase):
                 "voices": {"narrator": {"kokoro": "af_heart"}, "customer": {"kokoro": "bm_george", "speed": 1.05, "lang": "en-gb"}},
                 "lines": [{"id": "c01", "start": 0.4, "voice": "customer", "text": "Coffee, four fifty."},
                           {"id": "n01", "start": 2.6, "voice": "narrator", "text": "Every coin, in plain view."}]}
-        (folder / "voiceover.json").write_text(json.dumps(spec))
+        (folder / "voiceover.json").write_text(json.dumps(spec), "utf-8")
         printed = run(sys.executable, SCRIPTS / "voiceover.py", folder / "voiceover.json", timeout=600).stdout
         self.assertIn("c01: bm_george", printed)
         self.assertIn("n01: af_heart", printed)
@@ -1149,7 +1274,7 @@ class Kokoro(unittest.TestCase):
         self.assertGreater(float(re.search(r"voice (-?[\d.]+) dB above the music", printed)[1]), 10, printed)
 
 def tearDownModule():
-    if not os.environ.get("MOTION_DESIGNER_KEEP"):
+    if not os.environ.get("OGORAMA_KEEP"):
         shutil.rmtree(TMP, ignore_errors=True)
     else:
         print(f"\nkept {TMP}")
