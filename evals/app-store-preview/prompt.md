@@ -1,5 +1,5 @@
 ---
-description: A request for an App Store app preview reaches the motion-designer skill, which explains guideline 2.3.4 before promising a rebuilt film.
+description: A request for an App Store app preview reaches the ogorama skill, which explains guideline 2.3.4 before promising a rebuilt film.
 tags: [trigger, rights]
 max_turns: 12
 timeout_seconds: 300

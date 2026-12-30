@@ -12,13 +12,13 @@ teeth, the sand, the dust, the sky and the sound of the engine. No downloaded mo
 It is the skill's `reel` starter, so this makes the same film on your computer:
 
 ```bash
-S=../../skills/motion-designer/scripts
+S=../../skills/ogorama/scripts
 bash $S/new_film.sh film reel
 node $S/blender.mjs finish film behind-you --spp 40
 ```
 
 About 45 minutes on an RTX 5070 Ti. `story.py` says what happens when, in numbers that the picture and the sound both
-read: move the times, swap the hero, change the hour, and it is another film. [reel.md](../../skills/motion-designer/reference/reel.md)
+read: move the times, swap the hero, change the hour, and it is another film. [reel.md](../../skills/ogorama/reference/reel.md)
 has the order of work and what made the first version look like a game.
 
 | Time | What happens |

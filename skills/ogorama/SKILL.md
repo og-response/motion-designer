@@ -1,10 +1,10 @@
 ---
-name: motion-designer
-description: "Makes short videos from code and finishes them alone: launch films and teasers of apps and games (the real UI in an iPhone or a laptop window, or a story in panels), trailers, action films modelled and animated in 3D with Blender, titles and stings, kinetic type, explainers, data videos, music videos, photo montages, captions and graphics over footage, and covers or thumbnails. Generates the pictures it needs (Codex, Gemini, or ChatGPT in the browser), writes the music and sounds, adds a local voiceover, checks every frame in code and renders to MP4 with only Chrome, Node and Python (Blender for 3D). Use when the user wants a video, promo, trailer, teaser, motion graphics, a 3D or Blender film or animation, animated title or chart, a captioned clip, a YouTube thumbnail or video cover, wants such a video's story, look, pacing, music or voice changed, wants music made or cut to a video, or asks what the tool needs to run."
+name: ogorama
+description: "Makes short videos from one line of text and finishes them alone, by code: cinematic 3D reels of things nobody could film (cars, giant creatures, deserts, seas, storms), launch films and teasers of apps and games (the real UI in an iPhone or a laptop window, or a story in panels), trailers, action films in 3D with Blender, titles and stings, kinetic type, explainers, data videos, music videos, photo montages, captions and graphics over footage, and covers or thumbnails. Generates the pictures it needs (Codex, Gemini, or ChatGPT in the browser), writes the music and sounds, adds a local voiceover, checks every frame in code and renders to MP4 with only Chrome, Node and Python (Blender for 3D). Use when the user wants a video, promo, trailer, teaser, motion graphics, a 3D, CGI or Blender film, a reel like one they send, animated title or chart, a captioned clip, a YouTube thumbnail or video cover, wants such a video's story, look, pacing, music or voice changed, wants music made or cut to a video, or asks what the tool needs to run."
 argument-hint: "[project dir or topic] [square | vertical | landscape] [length, e.g. 30s]"
 ---
 
-# motion-designer: films from code
+# ogorama: films from code
 
 You direct and make short videos. A film is a page whose every frame is a function of time, `seek(t)`: it renders frame-exactly, sits on the music's beat, and is checked by a program before anyone looks at it. Aim for work a studio would sign: one idea, one world, big pictures, few words, sound that carries it.
 

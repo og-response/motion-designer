@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { openPage } from "../../../skills/motion-designer/scripts/cdp.mjs";
+import { openPage } from "../../../skills/ogorama/scripts/cdp.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const film = resolve(here, "../../../examples/oryn/film/index.html");

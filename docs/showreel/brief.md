@@ -101,7 +101,7 @@ shot({
 ## Checking a shot
 
 ```bash
-S=../../skills/motion-designer/scripts
+S=../../skills/ogorama/scripts
 node $S/render.mjs sheet src/index.html out/qa/springs.png 5.6 7.6 0.1
 node $S/render.mjs stills src/index.html out/qa/st 6.2,6.9 --scale 1
 ```

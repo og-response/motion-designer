@@ -6,7 +6,7 @@ A story ad for Appname, a made-up planner app: a character, three feature panels
 [![Appname](poster.jpg)](preview.mp4)
 
 This is the demo that ships in the skill's story template, so its source is
-[`templates/story`](../../skills/motion-designer/templates/story) with the tempo set to this track. A real film
+[`templates/story`](../../skills/ogorama/templates/story) with the tempo set to this track. A real film
 starts from the same template (`new_film.sh <dir> story`) and swaps in the brand's words, interface and character.
 
 ## Beat map
@@ -45,7 +45,7 @@ downloaded, so there is nothing to credit.
 From the repository root:
 
 ```bash
-S=$PWD/skills/motion-designer/scripts
+S=$PWD/skills/ogorama/scripts
 bash $S/new_film.sh story-demo story
 cp examples/story/music.json story-demo/ && cd story-demo
 python3 $S/music_gen.py music.json rhodes

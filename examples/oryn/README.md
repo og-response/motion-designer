@@ -9,7 +9,7 @@ and then on macOS, Windows and Linux desktops, with music and an English voiceov
 - [`film/`](film/) is the film itself, and [`tools/`](tools/) the capture, audio and render pipeline.
 
 All the interface in this film is the real Oryn frontend, a Tauri 2 app, captured from a production build with
-a mocked backend ([capture](../../skills/motion-designer/reference/capture.md)). The film only moves the camera,
+a mocked backend ([capture](../../skills/ogorama/reference/capture.md)). The film only moves the camera,
 the pointer and the timing.
 
 The letters of the wordmark draw together into a file row. The row becomes a closed MacBook, the lid opens and

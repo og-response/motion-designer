@@ -2,7 +2,7 @@
 set -euo pipefail
 film="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$film/../.." && pwd)"
-scripts="$repo/skills/motion-designer/scripts"
+scripts="$repo/skills/ogorama/scripts"
 work="$film/out/work/img"
 mkdir -p "$work/rolyn" "$film/assets/img"
 node "$scripts/render.mjs" stills "$repo/examples/rolyn/src/index.html" "$work/rolyn" \

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>motion-designer · launch films for your app, made in Claude Code</title>
-<meta name="description" content="A Claude Code skill that makes launch films of your app: the real interface, cut to music on the beat, checked frame by frame and rendered on your own machine.">
+<title>ogorama · films from one line of text, made in Claude Code</title>
+<meta name="description" content="A Claude Code skill that makes films from one line of text: cinematic 3D reels, launch films of your app, trailers and titles, checked frame by frame and rendered on your own machine.">
 <link rel="canonical" href="https://designer.ostinos.com/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://designer.ostinos.com/">
-<meta property="og:title" content="motion-designer">
-<meta property="og:description" content="Launch films for your app, made in Claude Code.">
+<meta property="og:title" content="ogorama">
+<meta property="og:description" content="Films from one line of text, made in Claude Code.">
 <meta property="og:image" content="https://designer.ostinos.com/docs/launch-film/poster.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#5B47F0">
@@ -23,11 +23,11 @@
 <body>
 
 <nav class="nav" aria-label="Sections">
-  <a class="nav-logo" href="#top" aria-label="motion-designer, back to the top"><span class="pebble-host" data-pebble="logo"></span></a>
+  <a class="nav-logo" href="#top" aria-label="ogorama, back to the top"><span class="pebble-host" data-pebble="logo"></span></a>
   <a href="#films" data-magnetic><span class="br">[</span>Films<span class="br">]</span></a>
   <a href="#how" data-magnetic><span class="br">[</span>How it works<span class="br">]</span></a>
   <a href="#install" data-magnetic><span class="br">[</span>Install<span class="br">]</span></a>
-  <a class="nav-star" href="https://github.com/og-response/motion-designer" target="_blank" rel="noopener" data-magnetic aria-label="Star motion-designer on GitHub"><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span class="star-word">Star</span><span class="star-count" data-stars hidden></span></a>
+  <a class="nav-star" href="https://github.com/og-response/motion-designer" target="_blank" rel="noopener" data-magnetic aria-label="Star ogorama on GitHub"><svg class="star-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 .9l2.2 4.5 4.9.7-3.55 3.46.84 4.9L8 12.13l-4.39 2.33.84-4.9L.9 6.1l4.9-.7z"/></svg><span class="star-word">Star</span><span class="star-count" data-stars hidden></span></a>
 </nav>
 
 <header class="hero" id="top">
@@ -36,12 +36,12 @@
   <div class="intro">
     <p class="hi"><span>Hi, I'm</span></p>
     <h1 class="name">
-      <span class="name-text">motion-designer</span>
+      <span class="name-text">ogorama</span>
       <svg class="swash" viewBox="0 0 600 44" preserveAspectRatio="none" aria-hidden="true"><path d="M8 30 C 120 21, 300 15, 470 19 C 525 20, 566 24, 592 11"/></svg>
     </h1>
-    <p class="bio">I make launch films of your app inside Claude Code: the real interface, cut to music on the beat, rendered on your own machine.</p>
+    <p class="bio">I make films out of a line of text, inside Claude Code: a giant worm behind a car, or the launch of your app. Every picture and every sound is code, rendered on your own machine.</p>
     <div class="cta">
-      <button class="btn btn-solid" type="button" data-magnetic data-film="launch"><span>Watch the film</span><span class="btn-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z"/></svg></span></button>
+      <button class="btn btn-solid" type="button" data-magnetic data-film="worm"><span>Watch the film</span><span class="btn-ico" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z"/></svg></span></button>
       <a class="btn btn-glass" href="#install" data-magnetic><span>Install</span></a>
     </div>
   </div>
@@ -59,19 +59,30 @@
     <div class="head">
       <p class="label">[ Films ]</p>
       <h2 id="films-title">Films it has made</h2>
-      <p class="lede">All of them were made in Claude Code sessions, six with the skill. Lights Out came first and became its 3D route; the Lomi showreel was made with HyperFrames. They play here without sound; click one to watch it with its music.</p>
+      <p class="lede">All of them were made in Claude Code sessions, most with the skill. Lights Out came before its 3D route, and Behind You came with its reels; the Lomi showreel was made with HyperFrames. They play here without sound; click one to watch it with its music.</p>
     </div>
 
     <div class="grid">
-      <a class="film film-race" href="../examples/lights-out/preview.mp4" data-film="race" data-cursor="Play">
-        <video src="../examples/lights-out/preview.mp4#t=6" poster="../examples/lights-out/poster.jpg" muted loop playsinline preload="metadata"></video>
-        <span class="tag">3D · made with Blender</span>
-        <span class="film-info">
-          <strong>Lights Out</strong>
-          <span class="meta">60 s · 144 BPM · Night race</span>
-          <span class="desc">A whole race in one minute: the start, a crash, a pit stop, the last-lap pass and the podium. Every car, spark and engine note is made by code.</span>
-        </span>
-      </a>
+      <div class="duo">
+        <a class="film film-worm" href="../examples/behind-you/preview.mp4" data-film="worm" data-cursor="Play">
+          <video src="../examples/behind-you/preview.mp4#t=11.4" poster="../examples/behind-you/poster.jpg" muted loop playsinline preload="metadata"></video>
+          <span class="tag">Reel · from chat messages</span>
+          <span class="film-info">
+            <strong>Behind You</strong>
+            <span class="meta">16 s · Loop · After sunset</span>
+            <span class="desc">A car in the desert and what stands up behind it. No footage, no downloaded models.</span>
+          </span>
+        </a>
+        <a class="film film-race" href="../examples/lights-out/preview.mp4" data-film="race" data-cursor="Play">
+          <video src="../examples/lights-out/preview.mp4#t=6" poster="../examples/lights-out/poster.jpg" muted loop playsinline preload="metadata"></video>
+          <span class="tag">3D · made with Blender</span>
+          <span class="film-info">
+            <strong>Lights Out</strong>
+            <span class="meta">60 s · 144 BPM · Night race</span>
+            <span class="desc">A whole race in one minute: the start, a crash, a pit stop, the last-lap pass and the podium. Every car, spark and engine note is made by code.</span>
+          </span>
+        </a>
+      </div>
       <div class="reels">
         <a class="film film-reel" href="../docs/showreel/preview.mp4" data-film="showreel" data-cursor="Play">
           <video src="../docs/showreel/preview.mp4" poster="../docs/showreel/poster.jpg" muted loop playsinline preload="metadata"></video>
@@ -79,7 +90,7 @@
           <span class="film-info">
             <strong>motion-designer</strong>
             <span class="meta">45 s · 128 BPM · Color block</span>
-            <span class="desc">The skill's own showreel, told as a job application: six one-bar hits of craft, how it works, and three real films, on an original track made on the same Mac.</span>
+            <span class="desc">The skill's own showreel under its first name, told as a job application: six one-bar hits of craft, how it works, and three real films, on an original track made on the same Mac.</span>
           </span>
         </a>
         <a class="film film-reel" href="../examples/oryn-reel/preview.mp4" data-film="reel" data-cursor="Play">
@@ -107,7 +118,7 @@
         <span class="film-info">
           <strong>motion-designer</strong>
           <span class="meta">60 s · 128 BPM · Midnight</span>
-          <span class="desc">You watch it work: it reads an app, finds the drop, checks every frame and renders. The music is ACE-Step and the voice is Chatterbox, both made on the same Mac.</span>
+          <span class="desc">The skill's own film under its first name. You watch it work: it reads an app, finds the drop, checks every frame and renders. The music is ACE-Step and the voice is Chatterbox, both made on the same Mac.</span>
         </span>
       </a>
       <div class="stack">
@@ -142,6 +153,7 @@
       <div class="kinds">
         <p class="label">What it makes</p>
         <ul class="kind-list">
+          <li>Cinematic 3D reels: cars, giant creatures, deserts, seas, streets in the rain</li>
           <li>Product films in an iPhone or a laptop window</li>
           <li>Stories in panels with your character</li>
           <li>Feature cards</li>
@@ -160,15 +172,15 @@
   <section class="how" id="how" aria-labelledby="how-title">
     <div class="head">
       <p class="label">[ How it works ]</p>
-      <h2 id="how-title">Type <code>/motion-designer</code> and say what you need</h2>
-      <p class="lede">It starts in plan mode, reads the app and writes a brief. Nothing is built until you approve it.</p>
+      <h2 id="how-title">Type <code>/ogorama</code> and say what you need</h2>
+      <p class="lede">For a film about your product it starts in plan mode, reads the app and writes a brief; nothing is built until you approve it. A line that describes a picture is enough for a reel: it goes on to the finished file by itself.</p>
     </div>
 
     <div class="how-grid">
       <figure class="term" aria-label="A real run of the skill on Rolyn, shortened">
         <div class="term-bar"><i></i><i></i><i></i><span>Rolyn · claude</span></div>
         <div class="term-body">
-          <p class="u"><span class="dim">&gt;</span> <span class="cmd">/motion-designer</span> make a video for my app</p>
+          <p class="u"><span class="dim">&gt;</span> <span class="cmd">/ogorama</span> make a video for my app</p>
           <p><span class="dot">⏺</span> Here's the plan: <b>Meadow</b>, 46.5 s at 129 BPM, and four stills for your approval.</p>
           <p class="sub"><span class="dim">beat  1  0:00</span>  the dot draws the balance line and the phone forms</p>
           <p class="sub"><span class="dim">beat 19  0:08</span>  voice entry: the phrase appears as it is said</p>
@@ -229,13 +241,13 @@
         <code><span class="dim">$</span> npx skills add og-response/motion-designer</code>
         <button class="copy" type="button" data-copy="npx skills add og-response/motion-designer" data-magnetic>Copy</button>
       </div>
-      <p class="then">Then open your app's repository in Claude Code and type <code>/motion-designer</code>.</p>
+      <p class="then">Then type <code>/ogorama</code> in Claude Code and say what you want to see. For a film of your app, open its repository first.</p>
       <div class="plugin">
         <p class="plugin-title">Or as a Claude Code plugin</p>
         <div class="plugin-body">
           <code>/plugin marketplace add og-response/motion-designer</code>
-          <code>/plugin install motion-designer@motion-designer</code>
-          <p>Plugin commands carry the plugin's name, so there the command is <code>/motion-designer:motion-designer</code>.</p>
+          <code>/plugin install ogorama@motion-designer</code>
+          <p>Plugin commands carry the plugin's name, so there the command is <code>/ogorama:ogorama</code>.</p>
         </div>
       </div>
       <p class="needs">It needs Node 22+, Chrome and Python 3, and no video tools; only 3D films also need Blender. It installs nothing by itself: anything optional is offered with its command and size first. The voice and music models come only when you want a voiceover or an original track.</p>
@@ -249,13 +261,13 @@
 </main>
 
 <footer class="foot">
-  <p class="sign">motion-designer</p>
+  <p class="sign">ogorama</p>
   <nav class="foot-links" aria-label="Links">
     <a href="https://github.com/og-response/motion-designer">GitHub</a>
     <a href="https://github.com/og-response/motion-designer#readme">README</a>
     <a href="https://github.com/og-response/motion-designer/blob/main/LICENSE">MIT License</a>
   </nav>
-  <p class="credits">Music in the films: “Digital Clouds” by Alejandro Magaña (<a href="https://mixkit.co/license/">Mixkit License</a>) in Rolyn; “Ethereal Pulse” by <a href="https://surf-house-productions.bandcamp.com">Surf House Productions</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) in Oryn; original ACE-Step tracks in the story film and the skill's own film; computed scores in the Oryn and Lomi showreels and in Lights Out. Voices made with Chatterbox carry Resemble AI's inaudible watermark. Rolyn, Oryn and Lomi are real apps by the author, Appname and the race in Lights Out are made up, and the merchant logos in Rolyn belong to their owners. Claude Code is made by Anthropic; this skill is independent.</p>
+  <p class="credits">Music in the films: “Digital Clouds” by Alejandro Magaña (<a href="https://mixkit.co/license/">Mixkit License</a>) in Rolyn; “Ethereal Pulse” by <a href="https://surf-house-productions.bandcamp.com">Surf House Productions</a> (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>) in Oryn; original ACE-Step tracks in the story film and the skill's own film; computed scores in the Oryn and Lomi showreels and in Lights Out; computed sound in Behind You. Voices made with Chatterbox carry Resemble AI's inaudible watermark. Rolyn, Oryn and Lomi are real apps by the author, Appname, the race in Lights Out and everything in Behind You are made up, and the merchant logos in Rolyn belong to their owners. Claude Code is made by Anthropic; this skill is independent.</p>
 </footer>
 
 <dialog class="player" aria-label="Film">

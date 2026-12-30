@@ -37,8 +37,8 @@ To play `src/index.html` in sync, download the track from
 [Mixkit](https://mixkit.co/free-stock-music/tag/technology/) into `audio/source/` and run this from the folder:
 
 ```bash
-python3 ../../skills/motion-designer/scripts/beats.py audio/source/mixkit-digital-clouds-175.mp3 --json audio/grid.json
-python3 ../../skills/motion-designer/scripts/music_edit.py audio/source/mixkit-digital-clouds-175.mp3 audio/grid.json --from-bar 4 --bars 25 --out audio/digital-clouds-edit
+python3 ../../skills/ogorama/scripts/beats.py audio/source/mixkit-digital-clouds-175.mp3 --json audio/grid.json
+python3 ../../skills/ogorama/scripts/music_edit.py audio/source/mixkit-digital-clouds-175.mp3 audio/grid.json --from-bar 4 --bars 25 --out audio/digital-clouds-edit
 ```
 
 Without the track the player runs on a silent clock.

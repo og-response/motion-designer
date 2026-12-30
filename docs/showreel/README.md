@@ -65,7 +65,7 @@ protected differs by country, so read ACE-Step's terms again before a paid campa
 ## Build it again
 
 ```bash
-S=../../skills/motion-designer/scripts
+S=../../skills/ogorama/scripts
 python3 tools/pack_films.py
 node tools/oryn_frames.mjs 6.09375 226 960 82 && python3 tools/pack_frames.py
 python3 $S/assets.py src/assets.js --font "Inter=assets/fonts/Inter-Variable.ttf" --font "JetBrains Mono:100 800=assets/fonts/JetBrainsMono-Variable.ttf"

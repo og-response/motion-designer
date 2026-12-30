@@ -14,9 +14,9 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKILL = ROOT / "skills/motion-designer"
+SKILL = ROOT / "skills/ogorama"
 SCRIPTS = SKILL / "scripts"
-TMP = Path(tempfile.mkdtemp(prefix="motion-designer-tests-"))
+TMP = Path(tempfile.mkdtemp(prefix="ogorama-tests-"))
 
 
 def run(*args, ok=True, timeout=600):
@@ -183,7 +183,7 @@ class Skills(unittest.TestCase):
 
     def test_every_skill_has_a_name_and_a_description_within_limits(self):
         skills = sorted((ROOT / "skills").glob("*/SKILL.md"))
-        self.assertEqual([p.parent.name for p in skills], ["motion-designer"])
+        self.assertEqual([p.parent.name for p in skills], ["ogorama"])
         for path in skills:
             meta, body = self.frontmatter(path)
             self.assertEqual(meta["name"], path.parent.name)
@@ -851,7 +851,7 @@ class Setup(unittest.TestCase):
         binary.parent.mkdir(parents=True)
         binary.write_text("", "utf-8")
         code = f"import {{ installedBrowser }} from {json.dumps((SCRIPTS / 'cdp.mjs').as_uri())}; console.log(installedBrowser())"
-        p = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, env={**os.environ, "MOTION_DESIGNER_HOME": str(home)})
+        p = subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, env={**os.environ, "OGORAMA_HOME": str(home)})
         self.assertEqual(p.stdout.strip(), str(binary))
 
 
@@ -991,7 +991,7 @@ class MusicGen(unittest.TestCase):
         self.assertIn("house: kept", p.stdout)
 
     def test_says_where_ace_step_is_missing(self):
-        p = self.gen("pop", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace"))
+        p = self.gen("pop", OGORAMA_ACESTEP=str(TMP / "no-ace"))
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("setup_music.sh", p.stderr)
 
@@ -1009,12 +1009,12 @@ class MusicGen(unittest.TestCase):
         (cache / "pop.codes").write_text("<|audio_code_1|>", "utf-8")
         hears = {"caption": "A light lo-fi groove with a soft kick.", "bpm": 120, "key": "D major", "vocals": False}
         (cache / "pop.about.json").write_text(json.dumps({"asked": music_gen.asked(spec, "pop"), "hears": hears}), "utf-8")
-        p = self.gen("pop", "--plan-only", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace"))
+        p = self.gen("pop", "--plan-only", OGORAMA_ACESTEP=str(TMP / "no-ace"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("pop: hears 120 BPM, D major: A light lo-fi groove with a soft kick.", p.stdout)
         spec["takes"]["pop"]["seed"] = 8
         self.spec.write_text(json.dumps(spec), "utf-8")
-        self.assertIn("setup_music.sh", self.gen("pop", "--plan-only", MOTION_DESIGNER_ACESTEP=str(TMP / "no-ace")).stderr,
+        self.assertIn("setup_music.sh", self.gen("pop", "--plan-only", OGORAMA_ACESTEP=str(TMP / "no-ace")).stderr,
                       "a changed seed plans again")
 
 
@@ -1212,7 +1212,7 @@ class Kokoro(unittest.TestCase):
         self.assertGreater(float(re.search(r"voice (-?[\d.]+) dB above the music", printed)[1]), 10, printed)
 
 def tearDownModule():
-    if not os.environ.get("MOTION_DESIGNER_KEEP"):
+    if not os.environ.get("OGORAMA_KEEP"):
         shutil.rmtree(TMP, ignore_errors=True)
     else:
         print(f"\nkept {TMP}")

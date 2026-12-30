@@ -60,7 +60,7 @@ python3 $SKILL_DIR/scripts/music_gen.py music.json rhodes          # renders the
 python3 $SKILL_DIR/scripts/music_gen.py --hear reference.mp3       # describes any track in words
 ```
 
-Drop plans that drift from the caption before rendering, make 16–32 bars more than the film needs, then cut as above. `MOTION_DESIGNER_ACESTEP_URL` uses a server on another machine.
+Drop plans that drift from the caption before rendering, make 16–32 bars more than the film needs, then cut as above. `OGORAMA_ACESTEP_URL` uses a server on another machine.
 
 ## Sounds for actions
 
