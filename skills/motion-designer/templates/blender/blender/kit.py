@@ -9,20 +9,29 @@
         move(car, lambda t: Matrix.Translation((9 * t, 0, .3)), n)
         return lambda t: dict(at=(9 * t - 4, -3, 1.2), to=(9 * t, 0, .4), lens=35, shake=.4)      # the camera; also focus, roll, fstop
 
-Metres, z up. Everything that moves is a function of t: say where it is, never "animate" it."""
-import bpy, fcntl, glob, hashlib, importlib, json, math, os, random, sys, time, traceback
+Metres, z up. Everything that moves is a function of t: say where it is, never "animate" it.
+Ready to use beside this file: car.py, worm.py, shark.py (models), desert.py (a world), dust.py (sand in the air), people.py (figures), surf.py and mats.py (to model anything else), foley.py (its sound)."""
+import bpy, glob, hashlib, importlib, json, math, os, random, subprocess, sys, time, traceback
+import numpy as np
 from math import sin, cos, pi, radians, sqrt, exp, atan2, asin, acos
 from mathutils import Vector, Matrix, Quaternion
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "cache")
 FPS = 24
-SHOTS, M, LIGHTS = {}, {}, []
+SHOTS, M, LIGHTS, EACH = {}, {}, [], []
 
 
 def shot(**look):
+    """fstop, exposure (stops), shutter, bloom, scale; also grade="dusk" (see graded), effort (share of the samples), keep (True: hold the scene in memory between frames, faster),
+    scatter (how often light bounces inside smoke). exposure and effort may be functions of t."""
     def keep(fn): SHOTS[fn.__name__] = (fn, look); return fn
     return keep
+
+
+def each_frame(fn, draft=False):
+    """fn(t) runs before every frame is drawn: for what is computed anew each time, such as flying sand. Left out of drafts unless draft is True."""
+    EACH.append((fn, draft)); return fn
 
 
 # ---------- numbers
@@ -135,7 +144,7 @@ def lathe(name, profile, m, where=None, n=64):
 def word_mesh(text, wide, high, m, font=None, slant=0):
     """A word as a flat mesh around the origin, at most wide x high metres."""
     c = bpy.data.curves.new("word", "FONT"); c.body = text; c.shear = slant; c.resolution_u = 3
-    font = font or next((f for f in ("/System/Library/Fonts/Supplemental/Arial Black.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(f)), None)
+    font = font or next((f for f in ("/System/Library/Fonts/Supplemental/Arial Black.ttf", "C:/Windows/Fonts/ariblk.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(f)), None)
     if font: c.font = bpy.data.fonts.load(font, check_existing=True)
     o = put(bpy.data.objects.new("word", c)); bpy.context.view_layer.update(); me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
     lo, hi = (Vector(f(v.co[i] for v in me.vertices) for i in range(2)) for f in (min, max)); k = min(wide / (hi.x - lo.x), high / (hi.y - lo.y))
@@ -143,10 +152,15 @@ def word_mesh(text, wide, high, m, font=None, slant=0):
     me.materials.clear(); me.materials.append(M[m]); return me
 
 
-def lamp(where, to, size, watts, color=(1, .93, .84)):
-    """A soft light at `where`, turned to `to`. Large and near is soft, small is hard. Light the picture from behind and the side; the camera's side stays darker."""
+def lamp(where, to, size, watts, color=(1, .93, .84), only=None):
+    """A soft light at `where`, turned to `to`. Large and near is soft, small is hard. Light the picture from behind and the side; the camera's side stays darker.
+    only: objects it shines on, and nothing else: lifts a dark hero out of a low sun without a second shadow on the ground."""
     l = bpy.data.lights.new("lamp", "AREA"); l.shape = "RECTANGLE"; l.size, l.size_y = size if hasattr(size, "__len__") else (size, size); l.energy, l.color = watts, color
-    o = put(bpy.data.objects.new("lamp", l)); w = Vector(where); o.matrix_world = Matrix.Translation(w) @ (Vector(to) - w).to_track_quat("-Z", "Y").to_matrix().to_4x4(); o.visible_camera = False; LIGHTS.append(o); return o
+    o = put(bpy.data.objects.new("lamp", l)); w = Vector(where); o.matrix_world = Matrix.Translation(w) @ (Vector(to) - w).to_track_quat("-Z", "Y").to_matrix().to_4x4(); o.visible_camera = False; LIGHTS.append(o)
+    if only:
+        c = bpy.data.collections.new("only"); o.light_linking.receiver_collection = c; o.visible_glossy = o.visible_volume_scatter = False
+        for q in only: c.objects.link(q)
+    return o
 
 
 def sky(low=(.06, .045, .085), high=(.0025, .004, .012), power=1.0):
@@ -173,6 +187,49 @@ def move(o, fn, n, first=0, fine=1):
         last = q; o.location, o.rotation_quaternion, o.scale = p, q, s
         for c in ("location", "rotation_quaternion", "scale"): o.keyframe_insert(c, frame=f)
     linear(o); return o
+
+
+def follow(rig, spine, bones, n, first=0, size=1.):
+    """Lays a long body along a path. spine(t, back) -> points (numpy) of the body `back` metres behind its nose; bones: the x of each bone at rest, nose at 0, tail negative. size: how many times bigger than its model it is; back stays in the model's metres."""
+    rig.scale = (size,) * 3
+    back = -np.asarray(bones, float); rest = [b.bone.matrix_local.copy() for b in rig.pose.bones]; last = [None] * len(back)
+    for b in rig.pose.bones: b.rotation_mode = "QUATERNION"
+    for f in range(first - 1, n + 2):
+        p, turn = frames(spine, f / FPS, back)
+        for i, b in enumerate(rig.pose.bones):
+            q, r, _ = (rest[i].inverted() @ (Matrix.Translation(p[i] / size) @ Matrix(turn[i].tolist()).to_4x4() @ Matrix.Translation((back[i], 0, 0))) @ rest[i]).decompose()
+            if last[i] and last[i].dot(r) < 0: r.negate()
+            last[i] = r; b.location, b.rotation_quaternion = q, r; b.keyframe_insert("location", frame=f); b.keyframe_insert("rotation_quaternion", frame=f)
+    linear(rig); return rig
+
+
+def frames(spine, t, back, step=.6):
+    """Points on a body and the axes there: forward, left, up."""
+    b = np.asarray(back, float); x = spine(t, b - step) - spine(t, b + step); x /= np.linalg.norm(x, axis=-1, keepdims=True); y = np.array([0, 1., 0]) - x * x[..., 1:2]; y /= np.linalg.norm(y, axis=-1, keepdims=True)
+    return spine(t, b), np.stack([x, y, np.cross(x, y)], -1)
+
+
+def vary(o, path, fn, n, first=0, i=-1):
+    """Any other value as a function of time: vary(lamp.data, "energy", lambda t: 900 * t, n); i picks x, y or z of a vector."""
+    for f in range(first - 1, n + 2):
+        v = fn(f / FPS)
+        if i >= 0: getattr(o, path)[i] = v
+        else: setattr(o, path, v)
+        o.keyframe_insert(path, index=i, frame=f)
+    linear(o.id_data); return o
+
+
+# ---------- models that take a while to build
+def model(module, **options):
+    """The objects of module.build(**options), built once and kept in cache/ until the code or the options change: model("car", text="OG")."""
+    source = "".join(open(os.path.join(HERE, f + ".py"), encoding="utf-8").read() for f in (module, "surf", "mats")); path = os.path.join(CACHE, f"{module}-{hashlib.md5((source + repr(sorted(options.items())) + bpy.app.version_string).encode()).hexdigest()[:10]}.blend")
+    if not os.path.exists(path):
+        a, before, part = time.time(), set(bpy.data.objects), f"{path}.{os.getpid()}"; importlib.import_module(module).build(**options); made = set(bpy.data.objects) - before; os.makedirs(CACHE, exist_ok=True)
+        bpy.data.libraries.write(part, made, fake_user=True); os.replace(part, path); print(f"model {module}: built in {time.time() - a:.0f}s", flush=True)
+        for o in made: bpy.data.objects.remove(o)
+    with bpy.data.libraries.load(path) as (src, got): got.objects = list(src.objects)
+    for o in got.objects: put(o)
+    return got.objects
 
 
 def camera(fn, n, fstop=2.8, fine=4):
@@ -272,6 +329,23 @@ def flat(sc):
         if b: c, e, k = b.inputs["Base Color"].default_value, b.inputs["Emission Color"].default_value, min(1, b.inputs["Emission Strength"].default_value); m.diffuse_color = [min(1, (c[i] * (1 - k) + e[i] * k) ** .6 + .02) for i in range(3)] + [1]
 
 
+def graded(x):
+    """grade="dusk": linear light (h, w, 3) to a picture. Light spills from what is bright, not from what is merely red; a film curve; cool shadows, warm lights. The page's post(t) adds grain and dark corners."""
+    h, w = x.shape[:2]; f = lambda *q: np.array(q, np.float32); luma = f(.2126, .7152, .0722); l = (x @ luma)[..., None]; hot = np.minimum(x * np.maximum(l - 1, 0) / np.maximum(l, 1e-4), 14); k = max(1, round(h / 240)); H, W = h // k, w // k
+    small = hot[:H * k, :W * k].reshape(H, k, W, k, 3).mean((1, 3)); spill = 0
+    for size, share in ((.013, .30), (.0105, .20), (.0255, .13), (.066, .07)):
+        s = max(.5, size * H); r = int(3 * s) + 1; g = np.exp(-.5 * (np.arange(-r, r + 1) / s) ** 2); g = (g / g.sum()).astype(np.float32); y = np.pad(small, ((r, r), (0, 0), (0, 0)), "edge"); y = sum(y[i:i + H] * v for i, v in enumerate(g)); y = np.pad(y, ((0, 0), (r, r), (0, 0)), "edge"); spill = spill + share * sum(y[:, i:i + W] * v for i, v in enumerate(g))
+    def grow(a, n, axis): c = np.clip((np.arange(n) + .5) / k - .5, 0, a.shape[axis] - 1); i = np.minimum(c.astype(int), a.shape[axis] - 2); u = (c - i).astype(np.float32).reshape([-1 if d == axis else 1 for d in range(3)]); return np.take(a, i, axis) * (1 - u) + np.take(a, i + 1, axis) * u
+    x = (x + grow(grow(spill, h, 0), w, 1) + f(.0100, .0066, .0052)) * .90; l = (x @ luma)[..., None]; x = np.maximum(l + (x - l) * 1.04, 0); y = np.clip((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0, 1) ** (1 / 2.2)
+    y = y + (y * y * (3 - 2 * y) - y) * .30; m = y.mean(-1, keepdims=True); return y + (f(-.010, .004, .016) * (1 - m) + f(.014, .004, -.012) * m) * 3.2 * m * (1 - m)
+
+
+def develop(linear_file, path, stops, seed):
+    im = bpy.data.images.load(linear_file); w, h = im.size; x = np.empty(w * h * 4, np.float32); im.pixels.foreach_get(x); bpy.data.images.remove(im); x = np.nan_to_num(x.reshape(h, w, 4))
+    y = graded(np.maximum(x[..., :3], 0) * np.float32(2 ** stops)); x[..., :3] = np.clip(y + (np.random.default_rng(seed).random((h, w, 1), np.float32) - .5) / 255, 0, 1); x[..., 3] = 1
+    im = bpy.data.images.new("picture", w, h); im.pixels.foreach_set(x.ravel()); im.filepath_raw = path; im.file_format = "PNG"; im.save(); bpy.data.images.remove(im)
+
+
 def finish(sc, look, spp):
     c, p = sc.cycles, bpy.context.preferences.addons["cycles"].preferences; sc.render.engine = "CYCLES"; c.device = "CPU"
     for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
@@ -279,33 +353,74 @@ def finish(sc, look, spp):
         except TypeError: continue
         if any(d.type == kind for d in p.devices):
             for d in p.devices: d.use = d.type == kind
-            c.device = "GPU"; break
-    for k, v in dict(samples=spp, use_adaptive_sampling=True, adaptive_threshold=.02, use_denoising=True, denoiser="OPENIMAGEDENOISE", max_bounces=5, diffuse_bounces=2, glossy_bounces=4, transmission_bounces=4, transparent_max_bounces=24, volume_bounces=1, volume_step_rate=2.5, volume_max_steps=160,
+            c.device = "GPU"; c.denoising_use_gpu = True; break
+    for k, v in dict(samples=spp, use_adaptive_sampling=True, adaptive_threshold=.02, use_denoising=True, denoiser="OPENIMAGEDENOISE", max_bounces=5, diffuse_bounces=2, glossy_bounces=4, transmission_bounces=4, transparent_max_bounces=24, volume_bounces=look.get("scatter", 1), volume_step_rate=2.5, volume_max_steps=160,
                      sample_clamp_indirect=6, caustics_reflective=False, caustics_refractive=False, use_light_tree=True, seed=3, use_animated_seed=True).items(): setattr(c, k, v)
-    sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = look.get("shutter", .5); v = sc.view_settings; v.view_transform = "AgX"; v.look = "AgX - Medium High Contrast"; v.exposure = look.get("exposure", 0)
+    sc.render.use_motion_blur = True; sc.render.motion_blur_shutter = look.get("shutter", .5); v = sc.view_settings; v.view_transform = "AgX"; v.look = "AgX - Medium High Contrast"; sc.render.use_persistent_data = bool(look.get("keep"))
+    if look.get("grade"): return
     ng = bpy.data.node_groups.new("finish", "CompositorNodeTree"); sc.compositing_node_group = ng; ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor"); r, o, g = (ng.nodes.new(k) for k in ("CompositorNodeRLayers", "NodeGroupOutput", "CompositorNodeGlare"))
     for k, x in (("Type", "Bloom"), ("Quality", "High"), ("Threshold", 1.6), ("Strength", look.get("bloom", .3)), ("Size", .6)): g.inputs[k].default_value = x
     ng.links.new(r.outputs["Image"], g.inputs["Image"]); ng.links.new(g.outputs["Image"], o.inputs[0])
 
 
+def view(module, views=((1, .75, .35), (.05, 1, .12), (-1, .8, .35), (.35, .5, 1))):
+    """The shot blender.mjs model draws: what module.build() makes, on a grey floor, from four sides."""
+    def look(n):
+        made = model(module); bpy.context.view_layer.update(); at_ = [o.matrix_world @ Vector(c) for o in made if o.type == "MESH" for c in o.bound_box]; lo, hi = (Vector(f(p[i] for p in at_) for i in range(3)) for f in (min, max)); mid, r = (lo + hi) / 2, (hi - lo).length / 2
+        mat("floor", (.10, .10, .105), .45); mesh("floor", [(mid.x + x * 60 * r, mid.y + y * 60 * r, lo.z) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))], [(0, 1, 2, 3)], "floor"); sky((.30, .32, .35), (.10, .11, .13), .8)
+        for d, size, k in (((0, 0, 1.8), (2.4, .5), 60), ((.4, 2, 1), (2, .4), 40), ((.4, -2, 1), (2, .4), 40)): lamp(mid + Vector(d) * r, mid, (size[0] * r, size[1] * r), k * r * r)
+        return lambda t: dict(at=mid + Vector(views[min(len(views) - 1, max(0, round(t * FPS)))]).normalized() * r * 4.4, to=mid, lens=70, fstop=22)
+    return look
+
+
+def hold(lane):
+    """Waits until no other film renders on this computer."""
+    try: import fcntl
+    except ImportError:
+        import msvcrt
+        while True:
+            try: lane.seek(0); return msvcrt.locking(lane.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError: pass      # it gives up after ten seconds; the other frame may take longer
+    fcntl.flock(lane, fcntl.LOCK_EX)
+
+
+def step_aside():
+    """OGORAMA_QUIET="cs2.exe,obs64.exe": while one of these programs runs, the computer is left to it."""
+    names = [q.strip().lower() for q in os.environ.get("OGORAMA_QUIET", "").split(",") if q.strip()]; told = False
+    while names:
+        out = subprocess.run(["tasklist", "/fo", "csv", "/nh"] if os.name == "nt" else ["ps", "-Aco", "comm"], capture_output=True, text=True).stdout.lower().replace('"', "").replace(",", "\n").split("\n"); busy = [q for q in names if q in out]
+        if not busy: return
+        if not told: print(f"waiting while {busy[0]} runs", flush=True); told = True
+        time.sleep(20)
+
+
 def main():
-    """Called by blender.mjs with one JSON argument: shot, n, frames, out, fps, size, scale, spp, flat, lock."""
+    """Called by blender.mjs with one JSON argument: shot (or model), n, frames, out, fps, size, scale, spp, flat, lock."""
     global FPS
     o = json.loads(sys.argv[-1]); FPS = o["fps"]; began = time.time()
     try:
-        importlib.import_module("shots")
+        if o.get("model"): SHOTS[o["shot"]] = (view(o["model"]), {})
+        else: importlib.import_module("shots")
         if o["shot"] not in SHOTS: raise SystemExit(f"shots.py has no shot called {o['shot']}; it has {', '.join(SHOTS) or 'none'}")
         fn, look = SHOTS[o["shot"]]; bpy.ops.wm.read_factory_settings(use_empty=True); sc = bpy.context.scene; sc.render.fps = FPS
         camera(fn(o["n"]), o["n"], look.get("fstop", 2.8)); finish(sc, look, o["spp"])
         if o["flat"]: flat(sc)
     except Exception: traceback.print_exc(); print("SHOT FAILED", flush=True); os._exit(1)
-    r = sc.render; r.resolution_x, r.resolution_y = o["size"]; r.resolution_percentage = round(o["scale"] * look.get("scale", 100) / 100); r.image_settings.file_format = "PNG"; r.image_settings.color_mode = "RGB"; r.image_settings.compression = 15
+    r = sc.render; r.resolution_x, r.resolution_y = o["size"]; r.resolution_percentage = round(o["scale"] * look.get("scale", 100) / 100); own = look.get("grade") and not o["flat"]; r.image_settings.file_format = "HDR" if own else "PNG"; r.image_settings.color_mode = "RGB"
+    if not own: r.image_settings.compression = 15
+    now = lambda name, t, plain: look[name](t) if callable(look.get(name)) else look.get(name, plain)
     os.makedirs(o["out"], exist_ok=True); print(f"built in {time.time() - began:.1f}s", flush=True)
     for f in o["frames"]:
         # one frame at a time on this computer, and a rest after it: somebody works here. Written under another name first, so a frame cut short never passes for a finished one.
-        path = os.path.join(o["out"], f"{o['shot']}_{f:04d}.png"); part = os.path.join(o["out"], f".part{os.getpid()}.png")
+        path = os.path.join(o["out"], f"{o['shot']}_{f:04d}.png"); part = os.path.join(o["out"], f".part{os.getpid()}.png"); raw = part[:-3] + "hdr"; step_aside(); t = f / FPS
         with open(o["lock"], "w") as lane:
-            if not o["flat"]: fcntl.flock(lane, fcntl.LOCK_EX)
-            a = time.time(); sc.frame_set(f); r.filepath = part; bpy.ops.render.render(write_still=True); a = time.time() - a; os.replace(part, path)
+            if not o["flat"]: hold(lane)
+            a = time.time(); sc.frame_set(f); sc.view_settings.exposure = now("exposure", t, 0)
+            if not o["flat"]: sc.cycles.samples = max(4, round(o["spp"] * now("effort", t, 1)))
+            for fn, draft in EACH:
+                if draft or not o["flat"]: fn(t)
+            r.filepath = raw if own else part; bpy.ops.render.render(write_still=True)
+            if own: develop(raw, part, now("exposure", t, 0), f); os.remove(raw)
+            a = time.time() - a; os.replace(part, path)
             if not o["flat"]: time.sleep(min(3, max(.2, .12 * a)))
         print(f"frame {f} {a:.2f}s", flush=True)

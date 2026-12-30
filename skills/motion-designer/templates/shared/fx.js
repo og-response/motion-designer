@@ -234,21 +234,29 @@ function clip(el, t, { from = 0, rate = 1 } = {}) {
   }));
 }
 
-// Shots rendered as numbered frames, such as Blender's. cut is { fps, bpm, shots: [[name, beats, first frame], …] };
-// cutLayer goes in the markup, showCut() puts up the frame of that moment: from frames/, or from draft/ until it is rendered.
-const cutLayer = (key = "cut", css = "") => `<img data-k="${key}" class="full" decoding="sync" alt="" style="object-fit:cover;${css}">`;
+// Shots rendered as numbered frames, such as Blender's. cut is { fps, bpm, shots: [[name, beats, first frame, melt], …] }; melt: for so many
+// frames the shot before goes on and fades out over this one. cutLayer goes in the markup, showCut() puts up the frame of that moment:
+// from frames/, or from draft/ until it is rendered.
+const cutLayer = (key = "cut", css = "") => ["", "Melt"].map((k) => `<img data-k="${key}${k}" class="full" decoding="sync" alt="" style="object-fit:cover;${k ? "visibility:hidden;" : ""}${css}">`).join("");
 const cutBeats = (cut) => cut.shots.reduce((s, [, beats]) => s + beats, 0);
 function cutShots(cut) {
   const frame = (beat) => Math.round(((beat * 60) / cut.bpm) * cut.fps);
   let beat = 0;
-  return cut.shots.map(([name, beats, first = 0]) => { const s = { name, first, beat: beat + 1, at: frame(beat), n: frame(beat + beats) - frame(beat) }; beat += beats; return s; });
+  return cut.shots.map(([name, beats, first = 0, melt = 0]) => { const s = { name, first, melt, beat: beat + 1, at: frame(beat), n: frame(beat + beats) - frame(beat) }; beat += beats; return s; });
 }
 function showCut(el, t, cut, folder = "..") {
-  const f = clamp(Math.round(t * cut.fps), 0, FILM.frames - 1), s = cutShots(cut).findLast((x) => x.at <= f), name = `${s.name}_${String(s.first + f - s.at).padStart(4, "0")}.png`;
-  if (el.dataset.frame === name) return;
-  el.dataset.frame = name;
-  const load = (from) => { el.src = `${folder}/${from}/${name}`; return el.decode(); };
-  PENDING.push(load("frames").catch(() => load("draft")).catch(() => { el.dataset.frame = ""; throw new Error(`no frame ${name}: blender.mjs draft or render makes it`); }));
+  const f = clamp(Math.round(t * cut.fps), 0, FILM.frames - 1), shots = cutShots(cut), i = shots.findLastIndex((x) => x.at <= f), s = shots[i], over = el.nextElementSibling;
+  const put = (img, shot) => {
+    const name = `${shot.name}_${String(shot.first + f - shot.at).padStart(4, "0")}.png`;
+    if (img.dataset.frame === name) return;
+    img.dataset.frame = name;
+    const load = (from) => { img.src = `${folder}/${from}/${name}`; return img.decode(); };
+    PENDING.push(load("frames").catch(() => load("draft")).catch(() => { img.dataset.frame = ""; throw new Error(`no frame ${name}: blender.mjs draft or render makes it`); }));
+  };
+  put(el, s);
+  const left = s.melt ? 1 - E.smooth((f - s.at + 1) / (s.melt + 1)) : 0;
+  over.style.visibility = f - s.at < s.melt ? "visible" : "hidden";
+  if (f - s.at < s.melt) { over.style.opacity = left; put(over, shots[i - 1]); }
 }
 
 // Depth from flat pictures: planes at depth z (0 far, 1 at the subject, above 1 in front) seen by one camera.

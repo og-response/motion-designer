@@ -1,23 +1,30 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { openPage } from "./cdp.mjs";
+import { home, openPage, which } from "./cdp.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const USAGE = `usage: blender.mjs try    <film-dir> <shot> <frames> [--flat] [--scale 33] [--spp 14] [--cols 4]     test frames on one sheet
+const USAGE = `usage: blender.mjs finish <film-dir> [name] [--again]  all of it: the frames still missing, the sound, the checks, out/<name>.mp4
+       blender.mjs model  <film-dir> <module>            car, worm, shark or your own: what its build() makes, from four sides on one sheet
+       blender.mjs sound  <film-dir>                     src/blender/sound.py -> audio/mix.wav, over audio/edit.wav when there is music
+       blender.mjs try    <film-dir> <shot> <frames> [--flat] [--scale 33] [--spp 14] [--cols 4]     test frames on one sheet
        blender.mjs draft  <film-dir> [shot …]                the whole cut in flat shading, to judge movement; the film page plays it
        blender.mjs render <film-dir> [shot …] [--spp 32] [--scale 100] [--again]     frames that do not exist yet; --again makes them anew
        blender.mjs check  <film-dir>                          missing, broken and odd frames
        blender.mjs where                                      the Blender this computer has
-  frames: 0,12,23 or 0:47 or 0:47:4.  The cut (shots and their beats) is const CUT in src/scenes.js, the shots are src/blender/shots.py`;
+  frames: 0,12,23 or 0:47 or 0:47:4.  The cut (shots, beats, first frame, melt) is const CUT in src/scenes.js, the shots are src/blender/shots.py`;
 
 export function findBlender() {
   const mac = "Contents/MacOS/Blender", spots = [process.env.BLENDER, `/Applications/Blender.app/${mac}`, join(homedir(), `Applications/Blender.app/${mac}`)];
+  if (process.platform === "win32") for (const base of [process.env.ProgramFiles, process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs")]) {
+    const root = base && join(base, "Blender Foundation");
+    if (root && existsSync(root)) spots.push(...readdirSync(root).filter((d) => /^Blender/.test(d)).sort((a, b) => b.localeCompare(a, "en", { numeric: true })).map((d) => join(root, d, "blender.exe")));
+  }
   const hit = spots.find((p) => p && existsSync(p));
   if (hit) return hit;
-  const onPath = spawnSync("/bin/sh", ["-c", "command -v blender"], { encoding: "utf8" }).stdout?.trim();
+  const onPath = which("blender");
   if (onPath) return onPath;
   // A copy kept elsewhere, such as inside another project: it is only run, never changed.
   if (process.platform === "darwin") for (const app of (spawnSync("mdfind", ["kMDItemCFBundleIdentifier == 'org.blenderfoundation.blender'"], { encoding: "utf8" }).stdout || "").split("\n")) if (app && existsSync(join(app, mac))) return join(app, mac);
@@ -33,43 +40,68 @@ function readCut(dir) {
   try { cut = JSON.parse(text); } catch (e) { throw new Error(`CUT in ${path} has to be plain JSON: ${e.message}`); }
   const frame = (beat) => Math.round(((beat * 60) / cut.bpm) * cut.fps), used = new Map();
   let beat = 0;
-  for (const [name, beats, first = 0] of cut.shots) {
-    const n = frame(beat + beats) - frame(beat), u = used.get(name) || { name, n: 0, need: new Set() };
-    for (let i = 0; i < n; i++) u.need.add(first + i);
-    u.n = Math.max(u.n, first + n); used.set(name, u); beat += beats;
-  }
-  return { fps: cut.fps, size: cut.size || [1920, 1080], frames: frame(beat), shots: [...used.values()].map((u) => ({ ...u, need: [...u.need].sort((a, b) => a - b) })) };
+  const take = (name, from, to) => { const u = used.get(name) || { name, n: 0, need: new Set() }; for (let i = from; i < to; i++) u.need.add(i); u.n = Math.max(u.n, to); used.set(name, u); };
+  cut.shots.forEach(([name, beats, first = 0], i) => {
+    const n = frame(beat + beats) - frame(beat), melt = cut.shots[i + 1]?.[3] || 0;      // the next shot melts in: this one goes on under it for so many frames
+    take(name, first, first + n + melt); beat += beats;
+  });
+  if (cut.shots[0]?.[3]) throw new Error("the first shot of CUT cannot melt in: nothing comes before it. Open the film elsewhere in the story, and let the joint fall between two entries");
+  return { fps: cut.fps, size: cut.size || [1920, 1080], first: cut.shots[0]?.[2] || 0, frames: frame(beat), shots: [...used.values()].map((u) => ({ ...u, need: [...u.need].sort((a, b) => a - b) })) };
 }
 
 const file = (folder, shot, f) => join(folder, `${shot}_${String(f).padStart(4, "0")}.png`);
 const clock = (s) => (s < 90 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`);
 
-function shoot(dir, cut, shot, frames, out, { scale, spp, flat, told = () => {} }) {
+function blender(dir, start, job, hear) {
   const bin = findBlender();
   if (!bin) throw new Error("no Blender here: ask the user first, then install.sh blender, or set BLENDER to the program");
-  const cache = join(dir, "cache"), locks = process.env.MOTION_DESIGNER_HOME || join(homedir(), ".cache/motion-designer");
-  mkdirSync(join(cache, "blender"), { recursive: true }); mkdirSync(locks, { recursive: true });
-  const job = { shot: shot.name, n: shot.n, frames, out, fps: cut.fps, size: cut.size, scale, spp, flat, lock: join(locks, "blender.lock") };
-  const start = `import sys; sys.path.insert(0, ${JSON.stringify(join(dir, "src/blender"))}); sys.dont_write_bytecode = True; import kit; kit.main()`;
-  return new Promise((done, fail) => {
-    const p = spawn(bin, ["-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", start, "--", JSON.stringify(job)], { env: { ...process.env, BLENDER_USER_RESOURCES: join(cache, "blender") } });
-    let log = "", rest = "", took = [];
-    const stop = () => p.kill("SIGKILL");
+  const cache = join(dir, "cache"); mkdirSync(join(cache, "blender"), { recursive: true });
+  const code = `import sys; sys.path.insert(0, ${JSON.stringify(join(dir, "src/blender"))}); sys.dont_write_bytecode = True; ${start}`;
+  return new Promise((done) => {
+    const p = spawn(bin, ["-b", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", code, "--", JSON.stringify(job)], { env: { ...process.env, BLENDER_USER_RESOURCES: join(cache, "blender") } });
+    let log = "", rest = "";
+    const stop = () => p.kill("SIGKILL"), read = (d) => { log += d; rest += d; const lines = rest.split(/\r?\n/); rest = lines.pop(); lines.forEach(hear); };
     process.once("exit", stop);
-    const hear = (d) => {
-      log += d; rest += d;
-      const lines = rest.split("\n"); rest = lines.pop();
-      for (const l of lines) { const m = l.match(/^frame (\d+) ([\d.]+)s/); if (m) { took.push(Number(m[2])); told(Number(m[2])); } else if (/^smoke /.test(l)) console.log(l); }
-    };
-    p.stdout.on("data", hear); p.stderr.on("data", hear);
-    p.on("close", (code) => {
-      process.removeListener("exit", stop);
-      const path = join(cache, `${shot.name}.log`); writeFileSync(path, log);
-      if (code === 0 && took.length === frames.length) return done(took);
-      const lines = log.split("\n").filter((l) => !/frozen importlib|\/importlib\/|^\s*[~^]+\s*$|return _bootstrap/.test(l)), at = lines.findIndex((l) => /^Traceback|shots\.py has no shot|^Error|out of memory/i.test(l));
-      fail(new Error(`shot ${shot.name} failed after ${took.length} of ${frames.length} frames (whole log: ${path})\n${lines.slice(at < 0 ? -12 : at, at < 0 ? undefined : at + 24).join("\n").trim()}`));
-    });
+    p.stdout.on("data", read); p.stderr.on("data", read);
+    p.on("close", (code) => { process.removeListener("exit", stop); done({ code, log }); });
   });
+}
+const wrong = (log) => {
+  const lines = log.split(/\r?\n/).filter((l) => !/frozen importlib|[\\/]importlib[\\/]|^\s*[~^]+\s*$|return _bootstrap/.test(l)), at = lines.findIndex((l) => /^Traceback|shots\.py has no shot|^Error|out of memory/i.test(l));
+  return lines.slice(at < 0 ? -12 : at, at < 0 ? undefined : at + 24).join("\n").trim();
+};
+
+async function shoot(dir, cut, shot, frames, out, { scale, spp, flat, told = () => {} }) {
+  const locks = home(), path = join(dir, "cache", `${shot.name}.log`), took = [];
+  mkdirSync(locks, { recursive: true });
+  const job = { shot: shot.name, model: shot.model, n: shot.n, frames, out, fps: cut.fps, size: cut.size, scale, spp, flat, lock: join(locks, "blender.lock") };
+  const { code, log } = await blender(dir, "import kit; kit.main()", job, (l) => {
+    const m = l.match(/^frame (\d+) ([\d.]+)s/);
+    if (m) { took.push(Number(m[2])); told(Number(m[2])); } else if (/^(smoke |model |waiting )/.test(l)) console.log(l);
+  });
+  writeFileSync(path, log);
+  for (const f of readdirSync(join(dir, "cache"))) if (/^dust-\d+-/.test(f) && !flat) rmSync(join(dir, "cache", f), { force: true });
+  if (code === 0 && took.length === frames.length) return took;
+  throw new Error(`shot ${shot.name} failed after ${took.length} of ${frames.length} frames (whole log: ${path})\n${wrong(log)}`);
+}
+
+async function sheet(tiles, across, file) {
+  const made = await inPage((p) => p.evaluate(`FRAMES.sheet(${JSON.stringify(tiles)}, ${across}, ${Math.floor(1560 / across) - 6})`));
+  mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, Buffer.from(made.png, "base64")); return made.tokens;
+}
+
+// The sound of the world, from src/blender/sound.py, under the music when the film has some.
+async function sound(dir, cut) {
+  const audio = join(dir, "audio"), world = join(audio, "world.wav"); mkdirSync(audio, { recursive: true });
+  const { code, log } = await blender(dir, "import foley; foley.main()", { fps: cut.fps, opens: (cut.first || 0) / cut.fps, seconds: cut.frames / cut.fps, out: world }, (l) => { if (/^sound /.test(l)) console.log(l); });
+  if (code !== 0 || !existsSync(world)) throw new Error(`the sound failed\n${wrong(log)}`);
+  const music = existsSync(join(audio, "edit.wav")), spec = join(dir, "cache/mix.json");
+  writeFileSync(spec, JSON.stringify({ out: [join(audio, "mix.wav"), join(audio, "mix.m4a")], length: cut.frames / cut.fps, lufs: -14, tracks: [{ file: world, group: "world" }, ...(music ? [{ file: join(audio, "edit.wav"), gain: 0.5, group: "bed" }] : [])] }));
+  run("audio.mjs", "mix", spec, "--base", dir);
+}
+function run(script, ...args) {
+  const p = spawnSync(process.execPath, [join(here, script), ...args], { stdio: "inherit" });
+  if (p.status !== 0) throw new Error(`${script} ${args[0]} did not pass`);
 }
 
 const inPage = async (work) => {
@@ -89,8 +121,24 @@ async function main() {
     if (!bin) { console.log("no Blender on this computer"); process.exitCode = 1; return; }
     return console.log(`${bin}  ${blenderVersion(bin)}`);
   }
-  if (!where || !["try", "draft", "render", "check"].includes(mode)) throw new Error(USAGE);
+  if (!where || !["try", "draft", "render", "check", "model", "sound", "finish"].includes(mode)) throw new Error(USAGE);
   const dir = resolve(where), cut = readCut(dir), pick = (list) => list.map((n) => cut.shots.find((s) => s.name === n) || (() => { throw new Error(`the cut has no shot ${n}; it has ${cut.shots.map((s) => s.name).join(", ")}`); })());
+
+  if (mode === "sound") return sound(dir, cut);
+  if (mode === "model") {
+    if (!names[0]) throw new Error(USAGE);
+    const out = join(dir, "cache/try", `model-${names[0]}`), shot = { name: `model_${names[0]}`, model: names[0], n: 4 }, file_ = join(dir, `out/model-${names[0]}.png`); rmSync(out, { recursive: true, force: true });
+    await shoot(dir, { fps: 24, size: [1600, 1000] }, shot, [0, 1, 2, 3], out, { scale: Number(scale || 60), spp: Number(spp || 32), flat });
+    const tokens = await sheet(["front", "side", "rear", "top"].map((name, i) => ({ url: url(file(out, shot.name, i)), name })), 2, file_);
+    return console.log(`${file_}  (about ${tokens} tokens to look at)`);
+  }
+  if (mode === "finish") {
+    const page = join(dir, "src/index.html"), mp4 = join(dir, "out", `${names[0] || basename(dir)}.mp4`), mix = join(dir, "audio/mix.wav"); mkdirSync(dirname(mp4), { recursive: true });
+    run("blender.mjs", "render", dir, ...(scale ? ["--scale", scale] : []), ...(spp ? ["--spp", spp] : []), ...(again ? ["--again"] : [])); run("blender.mjs", "check", dir);
+    if (existsSync(join(dir, "src/blender/sound.py"))) await sound(dir, cut);
+    run("check.mjs", page); run("render.mjs", "video", page, mp4, ...(existsSync(mix) ? ["--audio", mix] : []), "--final"); run("render.mjs", "verify", page, mp4, "--final");
+    return console.log(mp4);
+  }
 
   if (mode === "try") {
     const [shot] = pick(names.slice(0, 1)), spec = names[1] || "", r = spec.split(/[:,]/).map(Number);
@@ -99,9 +147,8 @@ async function main() {
     const out = join(dir, "cache/try", shot.name); rmSync(out, { recursive: true, force: true });
     const across = Math.min(cols, frames.length);
     const took = await shoot(dir, cut, shot, frames, out, { scale: Number(scale || 33), spp: Number(spp || 14), flat });
-    const sheet = join(dir, `out/try-${shot.name}.png`), made = await inPage((p) => p.evaluate(`FRAMES.sheet(${JSON.stringify(frames.map((f) => ({ url: url(file(out, shot.name, f)), name: `${shot.name} ${f}` })))}, ${across}, ${Math.floor(1560 / across) - 6})`));
-    mkdirSync(dirname(sheet), { recursive: true }); writeFileSync(sheet, Buffer.from(made.png, "base64"));
-    return console.log(`${sheet}  (${frames.length} of ${shot.n} frames, ${(took.reduce((a, b) => a + b) / took.length).toFixed(1)} s each; about ${made.tokens} tokens to look at)`);
+    const made = join(dir, `out/try-${shot.name}.png`), tokens = await sheet(frames.map((f) => ({ url: url(file(out, shot.name, f)), name: `${shot.name} ${f}` })), across, made);
+    return console.log(`${made}  (${frames.length} of ${shot.n} frames, ${(took.reduce((a, b) => a + b) / took.length).toFixed(1)} s each; about ${tokens} tokens to look at)`);
   }
 
   if (mode === "check") {
@@ -143,6 +190,6 @@ async function main() {
   if (failed.length) process.exitCode = 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]).endsWith("blender.mjs")) {
+if (process.argv[1] && basename(process.argv[1]) === "blender.mjs") {
   try { await main(); } catch (e) { console.error(e.message); process.exitCode = e.message === USAGE ? 2 : 1; }
 }
