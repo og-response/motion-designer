@@ -14,7 +14,7 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
-    g = json.load(open(a.grid))
+    g = json.load(open(a.grid, encoding="utf-8"))
     beat = 60 / g["bpm"]
     bar_len = beat * g["beats_per_bar"]
     start = g["bar1"] + (a.from_bar - 1) * bar_len

@@ -1,12 +1,24 @@
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
+// A setting by its name. Until version 3 the skill had another name: what was set or installed under that one still counts.
+export const setting = (name) => process.env[`OGORAMA_${name}`] ?? process.env[`MOTION_DESIGNER_${name}`];
+export function home() {
+  const now = join(homedir(), ".cache", "ogorama"), before = join(homedir(), ".cache", "motion-designer");
+  return setting("HOME") || (!existsSync(now) && existsSync(before) ? before : now);
+}
+export function which(program) {
+  const p = process.platform === "win32" ? spawnSync("where.exe", [program], { encoding: "utf8" }) : spawnSync("/bin/sh", ["-c", 'command -v "$0"', program], { encoding: "utf8" });
+  const found = p.status === 0 ? p.stdout.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) : [];
+  return (process.platform === "win32" ? found.find((x) => /\.(exe|cmd|bat)$/i.test(x)) : found[0]) || "";
+}
+
 export function installedBrowser() {
-  const root = join(process.env.MOTION_DESIGNER_HOME || join(homedir(), ".cache", "motion-designer"), "browsers", "chrome-headless-shell");
+  const root = join(home(), "browsers", "chrome-headless-shell");
   if (!existsSync(root)) return null;
   for (const build of readdirSync(root).sort().reverse()) {
     for (const dir of readdirSync(join(root, build))) {
@@ -27,14 +39,16 @@ export const CHROME = [
   "/usr/bin/google-chrome-stable",
   "/usr/bin/chromium",
   "/usr/bin/chromium-browser",
+  ...(process.platform === "win32" ? ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].filter((k) => process.env[k]).map((k) => join(process.env[k], "Google", "Chrome", "Application", "chrome.exe")) : []),
   installedBrowser(),
+  ...(process.platform === "win32" ? ["ProgramFiles(x86)", "ProgramFiles"].filter((k) => process.env[k]).map((k) => join(process.env[k], "Microsoft", "Edge", "Application", "msedge.exe")) : []),
 ].find((p) => p && existsSync(p));
 
 export async function openPage(url, { width = 1440, height = 1440, scale = 1 } = {}) {
   if (!CHROME) throw new Error("Chrome not found: run scripts/doctor.sh, or set CHROME to a Chrome or Chromium binary");
-  const profile = mkdtempSync(join(tmpdir(), "motion-designer-"));
+  const profile = mkdtempSync(join(tmpdir(), "ogorama-"));
   const headless = basename(CHROME).startsWith("chrome-headless-shell") ? [] : ["--headless=new"];
-  const gpu = process.env.MOTION_DESIGNER_GPU === "0" ? ["--disable-gpu"] : ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "darwin" ? ["--use-angle=metal"] : [])];
+  const gpu = setting("GPU") === "0" ? ["--disable-gpu"] : ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "darwin" ? ["--use-angle=metal"] : [])];
   const chrome = spawn(CHROME, [
     ...headless, ...gpu, "--disable-gpu-vsync", "--disable-frame-rate-limit", "--hide-scrollbars", "--mute-audio",
     "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
@@ -102,7 +116,7 @@ async function connect(chrome, url, { scale, width, height }, quit) {
       for (const fn of listeners.get(msg.method)) fn(msg.params);
     }
   });
-  const limit = Number(process.env.MOTION_DESIGNER_CDP_TIMEOUT || 90) * 1000;
+  const limit = Number(setting("CDP_TIMEOUT") || 90) * 1000;
   const send = (method, params = {}) => new Promise((resolve, reject) => {
     const mid = ++id;
     const timer = setTimeout(() => {
@@ -162,3 +176,11 @@ export async function openFilm(pagePath, { scale = 1, size = null } = {}) {
     throw e;
   }
 }
+
+// Chrome on Windows opens a window when it is asked for its version: there the folder beside it has the number.
+function version() {
+  const number = /\d+(\.\d+)+/;
+  if (process.platform !== "win32") return spawnSync(CHROME, ["--version"], { encoding: "utf8" }).stdout?.match(number)?.[0] || "";
+  return readdirSync(dirname(CHROME)).filter((d) => /^\d+(\.\d+){3}$/.test(d)).pop() || CHROME.match(number)?.[0] || "";
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] === "where" && CHROME) console.log(`${version()}|${CHROME}`);

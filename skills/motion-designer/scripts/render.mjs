@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { aacTrack, closeSound } from "./audio.mjs";
-import { openFilm } from "./cdp.mjs";
+import { openFilm, setting } from "./cdp.mjs";
 import { readMp4, videoEntry, writeMp4 } from "./mp4.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +35,7 @@ export async function studio(pagePath, { scale = 1, outScale = 1, size = null, u
   const { page, info } = await openFilm(resolve(pagePath), { scale: 1, size });
   if (under) await page.evaluate(`document.head.insertAdjacentHTML("beforeend", "<style>html,body,#stage{background:transparent!important}</style>")`);
   await page.evaluate(readFileSync(join(here, "inpage/studio.js"), "utf8"));
-  const mounted = await page.evaluate(`STUDIO.mount(${JSON.stringify({ scale: Math.max(scale, outScale), size: outScale, underUrl: under && pathToFileURL(resolve(under)).href, shots: process.env.MOTION_DESIGNER_SHOTS === "1" })})`);
+  const mounted = await page.evaluate(`STUDIO.mount(${JSON.stringify({ scale: Math.max(scale, outScale), size: outScale, underUrl: under && pathToFileURL(resolve(under)).href, shots: setting("SHOTS") === "1" })})`);
   if (!mounted.direct) {
     await page.send("Emulation.setDeviceMetricsOverride", { width: info.W, height: info.H, deviceScaleFactor: Math.max(scale, outScale), mobile: false });
     if (under) await page.send("Emulation.setDefaultBackgroundColorOverride", { color: { r: 0, g: 0, b: 0, a: 0 } });

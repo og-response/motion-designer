@@ -11,7 +11,7 @@ import torchaudio
 
 DEVICE = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
 SEEDS = (1, 2, 3)
-lines = json.loads(Path(sys.argv[1]).read_text())
+lines = json.loads(Path(sys.argv[1]).read_text("utf-8"))
 cache = Path(sys.argv[2])
 _model = None
 
@@ -52,7 +52,7 @@ def measure(wav, sr):
 
 
 report_path = cache / "takes.json"
-report = json.loads(report_path.read_text()) if report_path.exists() else {}
+report = json.loads(report_path.read_text("utf-8")) if report_path.exists() else {}
 for line in lines:
     s = dict(line.get("settings", {}))
     kw = {k: s[k] for k in ("exaggeration", "cfg_weight", "temperature") if k in s}
@@ -75,4 +75,4 @@ for line in lines:
     torchaudio.save(str(cache / f"{line['id']}.wav"), wav, model().sr)
     report[line["id"]] = {"seed": seed, "text": line["text"], **m}
     print(f"{line['id']}: take {seed}, {m['length']:.2f}s, pitch range {m['range']:.1f} semitones  {line['text']}", flush=True)
-report_path.write_text(json.dumps(report, indent=1))
+report_path.write_text(json.dumps(report, indent=1), "utf-8")

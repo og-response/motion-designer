@@ -13,7 +13,7 @@ const db = (v) => 10 ** (v / 20);
 let shared = null;
 async function sound() {
   if (shared) return shared;
-  const dir = mkdtempSync(join(tmpdir(), "motion-designer-audio-"));
+  const dir = mkdtempSync(join(tmpdir(), "ogorama-audio-"));
   writeFileSync(join(dir, "a.html"), "<!doctype html><title>audio</title>");
   const page = await openPage(pathToFileURL(join(dir, "a.html")).href, { width: 64, height: 64 });
   await page.evaluate(readFileSync(join(here, "inpage/audio.js"), "utf8"));
@@ -86,12 +86,12 @@ export async function decode(path, { rate = 44100, mono = false } = {}) {
 }
 
 async function encodeAac(ch, rate, bitrate) {
-  const dir = mkdtempSync(join(tmpdir(), "motion-designer-aac-"));
+  const dir = mkdtempSync(join(tmpdir(), "ogorama-aac-"));
   try {
     writeWav(join(dir, "a.wav"), { rate, ch });
     const { page } = await sound();
     const r = await page.evaluate(`SOUND.encode(${JSON.stringify(pathToFileURL(join(dir, "a.wav")).href)}, ${bitrate})`);
-    return { kind: "audio", entry: audioEntry(Buffer.from(r.config, "base64"), rate, 2, bitrate), timescale: rate,
+    return { kind: "audio", entry: audioEntry(Buffer.from(r.config, "base64"), rate, 2, r.bitrate), timescale: rate,
       samples: r.chunks.map((c) => ({ data: Buffer.from(c.data, "base64"), dur: 1024, key: true })) };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -100,7 +100,7 @@ async function encodeAac(ch, rate, bitrate) {
 let late = null;
 async function encoderDelay(rate, bitrate) {
   if (late !== null) return late;
-  const x = new Float32Array(rate / 2), at = 6000, dir = mkdtempSync(join(tmpdir(), "motion-designer-click-"));
+  const x = new Float32Array(rate / 2), at = 6000, dir = mkdtempSync(join(tmpdir(), "ogorama-click-"));
   for (let i = 0; i < 40; i++) x[at + i] = 0.9 * Math.cos(i / 3) * Math.exp(-i / 10);
   try {
     writeFileSync(join(dir, "a.m4a"), writeMp4([{ ...(await encodeAac([x, x], rate, bitrate)), skip: 0 }]));
@@ -303,7 +303,7 @@ async function main() {
   const save = async (path, a) => {
     if (path.endsWith(".f32")) return writeFileSync(path, Buffer.from(a.ch[0].buffer, a.ch[0].byteOffset, a.ch[0].byteLength));
     if (path.endsWith(".wav")) return writeWav(path, a);
-    const dir = mkdtempSync(join(tmpdir(), "motion-designer-enc-"));
+    const dir = mkdtempSync(join(tmpdir(), "ogorama-enc-"));
     try {
       writeWav(join(dir, "a.wav"), a);
       writeFileSync(path, writeMp4([await aacTrack(join(dir, "a.wav"), { bitrate })]));

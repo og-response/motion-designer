@@ -6,7 +6,7 @@ over footage, covers and thumbnails, and, with Blender, action films modelled an
 film, makes the pictures it is missing with ChatGPT or Gemini, writes the music, times every move to it, checks
 every frame in code and renders to MP4.
 
-Everything runs on what a developer's Mac already has: Chrome, Node and Python. No video tools, no packages, no
+Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No video tools, no packages, no
 model downloads. Only the 3D films need one more program, Blender.
 
 [![Lights Out, a night race in one minute](examples/lights-out/poster.jpg)](examples/lights-out/preview.mp4)
@@ -152,7 +152,7 @@ site/            the site, published to designer.ostinos.com by .github/workflow
 ## Requirements
 
 `bash skills/motion-designer/scripts/doctor.sh` shows what this machine has. `install.sh <tool>` next to it
-installs one thing the usual way for the system: Homebrew on macOS, the package manager on Linux, WSL2 on
+installs one thing the usual way for the system: Homebrew on macOS, the package manager on Linux, winget on
 Windows.
 
 | For | Needs |
@@ -162,10 +162,10 @@ Windows.
 | 3D films | Blender (`install.sh blender` after your yes, or [blender.org](https://www.blender.org/download/)) |
 | pictures | `codex` or `agy` signed in to your own account, or the browser; they spend that subscription's limits |
 | SF Symbols, cutting a subject out | Swift, on macOS |
-| recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`MOTION_DESIGNER_ACESTEP_URL`) |
+| recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`OGORAMA_ACESTEP_URL`) |
 | voiceover | macOS `say` for drafts; Chatterbox (`install.sh chatterbox`, about 4 GB, 8 GB with the Turbo sample) or Kokoro (`install.sh kokoro`, about 0.6 GB), each in its own environment |
 
-`MOTION_DESIGNER_HOME`, `~/.cache/motion-designer` by default, holds Chrome for Testing, the Chatterbox and
+`OGORAMA_HOME`, `~/.cache/ogorama` by default, holds Chrome for Testing, the Chatterbox and
 Kokoro environments and ACE-Step.
 
 ## Music

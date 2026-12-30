@@ -124,7 +124,7 @@ export function render(s) {
 async function main() {
   const [, , from, to] = process.argv;
   if (!from || !to) { console.error(USAGE); return 2; }
-  const s = JSON.parse(readFileSync(from, "utf8")), a = render(s), dir = mkdtempSync(join(tmpdir(), "motion-designer-score-"));
+  const s = JSON.parse(readFileSync(from, "utf8")), a = render(s), dir = mkdtempSync(join(tmpdir(), "ogorama-score-"));
   writeWav(`${to}.wav`, a);
   try { writeWav(join(dir, "a.wav"), a); writeFileSync(`${to}.m4a`, writeMp4([await aacTrack(join(dir, "a.wav"))])); } finally { rmSync(dir, { recursive: true, force: true }); await closeSound(); }
   console.log(`${to}.wav ${to}.m4a: ${a.length.toFixed(3)} s, ${loudness(a).toFixed(1)} LUFS\nfilm: film({ BPM: ${s.bpm}, BEATS: ${s.beats}${s.loop === false ? ", loop: false" : ""} })`);

@@ -1,5 +1,4 @@
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -9,17 +8,18 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-HOME = Path(os.environ.get("MOTION_DESIGNER_HOME", Path.home() / ".cache/motion-designer"))
-ACE = Path(os.environ.get("MOTION_DESIGNER_ACESTEP", HOME / "ACE-Step-1.5"))
-URL = os.environ.get("MOTION_DESIGNER_ACESTEP_URL", "").rstrip("/")
-KEY = os.environ.get("MOTION_DESIGNER_ACESTEP_KEY", "")
+from settings import HOME, setting, venv_python
+
+ACE = Path(setting("ACESTEP", HOME / "ACE-Step-1.5"))
+URL = setting("ACESTEP_URL").rstrip("/")
+KEY = setting("ACESTEP_KEY")
 LM, DIT = "acestep-5Hz-lm-1.7B", "acestep-v15-turbo"
 SECTIONS = ["Intro", "Verse", "Chorus", "Verse", "Chorus", "Outro"]
 OUT = sys.stdout
 
 
 def load(path):
-    spec = json.loads(Path(path).read_text())
+    spec = json.loads(Path(path).read_text("utf-8"))
     base = Path(path).resolve().parent
     return spec, base / spec.get("out", "audio/source"), base / "out/music"
 
@@ -38,7 +38,7 @@ def asked(spec, name):
 
 def planned(spec, name, cache):
     about = cache / f"{name}.about.json"
-    return (cache / f"{name}.codes").exists() and about.exists() and json.loads(about.read_text()).get("asked") == asked(spec, name)
+    return (cache / f"{name}.codes").exists() and about.exists() and json.loads(about.read_text("utf-8")).get("asked") == asked(spec, name)
 
 
 def language_model():
@@ -79,9 +79,9 @@ def plan(spec, names, cache):
             constrained_decoding_debug=False, batch_size=1, seeds=[take["seed"]], progress=None)
         if not r.get("success"):
             raise SystemExit(f"{name}: the language model failed: {r.get('error')}")
-        (cache / f"{name}.codes").write_text(r["audio_codes"])
+        (cache / f"{name}.codes").write_text(r["audio_codes"], "utf-8")
         heard = hear(lm, r["audio_codes"])
-        (cache / f"{name}.about.json").write_text(json.dumps({"asked": asked(spec, name), "hears": heard}, indent=1))
+        (cache / f"{name}.about.json").write_text(json.dumps({"asked": asked(spec, name), "hears": heard}, indent=1), "utf-8")
         print(f"{name}: planned in {time.time() - t0:.0f}s", file=OUT, flush=True)
 
 
@@ -93,7 +93,7 @@ def render(spec, names, cache, out):
         take, t0, m = spec["takes"][name], time.time(), meta(spec)
         params = GenerationParams(caption=take["caption"], lyrics=lyrics(spec), instrumental=True, vocal_language="unknown",
                                   bpm=m["bpm"], keyscale=m["keyscale"], timesignature=m["timesignature"], duration=float(m["duration"]),
-                                  seed=take["seed"], audio_codes=(cache / f"{name}.codes").read_text(), thinking=False,
+                                  seed=take["seed"], audio_codes=(cache / f"{name}.codes").read_text("utf-8"), thinking=False,
                                   use_cot_caption=False, use_cot_language=False, use_cot_metas=False)
         r = generate_music(dit, LLMHandler(), params, GenerationConfig(batch_size=1, use_random_seed=False, seeds=[take["seed"]], audio_format="wav"),
                            save_dir=str(cache / "tmp"))
@@ -110,23 +110,23 @@ def encode(folder, files):
         codes = dit.convert_src_audio_to_codes(f)
         if not codes.startswith("<|audio_code_"):
             raise SystemExit(f"{f}: {codes}")
-        (Path(folder) / f"{i}.codes").write_text(codes)
+        (Path(folder) / f"{i}.codes").write_text(codes, "utf-8")
 
 
 def describe(folder, files):
     lm = language_model()
     for i, f in enumerate(files):
-        print(json.dumps({"file": f, **hear(lm, (Path(folder) / f"{i}.codes").read_text())}), file=OUT, flush=True)
+        print(json.dumps({"file": f, **hear(lm, (Path(folder) / f"{i}.codes").read_text("utf-8"))}), file=OUT, flush=True)
 
 
 def ace(*args, log):
-    python = ACE / ".venv/bin/python"
+    python = venv_python(ACE / ".venv")
     if not python.exists():
-        raise SystemExit(f"no ACE-Step in {ACE}: run setup_music.sh, or set MOTION_DESIGNER_ACESTEP_URL to a server")
-    with open(log, "a") as err:
+        raise SystemExit(f"no ACE-Step in {ACE}: run setup_music.sh, or set OGORAMA_ACESTEP_URL to a server")
+    with open(log, "a", encoding="utf-8") as err:
         p = subprocess.run([str(python), __file__, *map(str, args)], cwd=ACE, stderr=err)
     if p.returncode:
-        raise SystemExit("\n".join(Path(log).read_text().splitlines()[-15:]) + f"\nACE-Step stopped; its log is {log}")
+        raise SystemExit("\n".join(Path(log).read_text("utf-8").splitlines()[-15:]) + f"\nACE-Step stopped; its log is {log}")
 
 
 def remote(spec, names, out):
@@ -158,7 +158,7 @@ def remote(spec, names, out):
 
 def report(names, cache):
     for name in names:
-        heard = json.loads((cache / f"{name}.about.json").read_text())["hears"]
+        heard = json.loads((cache / f"{name}.about.json").read_text("utf-8"))["hears"]
         if "error" in heard:
             print(f"{name}: could not hear the plan: {heard['error']}")
         else:
@@ -168,7 +168,7 @@ def report(names, cache):
 def main():
     args = [a for a in sys.argv[1:] if a != "--plan-only"]
     if args[0] == "--hear":
-        folder = tempfile.mkdtemp(prefix="motion-designer-hear-")
+        folder = tempfile.mkdtemp(prefix="ogorama-hear-")
         files = [str(Path(f).resolve()) for f in args[1:]]
         ace("--encode", folder, *files, log=Path(folder) / "ace-step.log")
         ace("--describe", folder, *files, log=Path(folder) / "ace-step.log")

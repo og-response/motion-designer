@@ -106,7 +106,7 @@ export function writeMp4(tracks) {
       const media = video ? full("vmhd", 0, 1, Buffer.alloc(8)) : full("smhd", 0, 0, Buffer.alloc(4));
       return box("trak", tkhd, edts, box("mdia",
         full("mdhd", 0, 0, u32(0), u32(0), u32(t.timescale), u32(t.length), u16(0x55c4), u16(0)),
-        full("hdlr", 0, 0, u32(0), Buffer.from(video ? "vide" : "soun"), Buffer.alloc(12), Buffer.from("motion-designer\0")),
+        full("hdlr", 0, 0, u32(0), Buffer.from(video ? "vide" : "soun"), Buffer.alloc(12), Buffer.from("ogorama\0")),
         box("minf", media, box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1))), stbl)));
     }));
   };

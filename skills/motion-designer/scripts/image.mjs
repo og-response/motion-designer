@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFile
 import { homedir, tmpdir } from "node:os";
 import { dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { openPage } from "./cdp.mjs";
+import { openPage, which } from "./cdp.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const USAGE = `usage:
@@ -15,7 +15,7 @@ const USAGE = `usage:
 plan.json: { "look": "one line every picture shares", "pictures": { "name": { "prompt": "…", "shape": "16:9", "refs": ["a.png"], "cutout": true } } }
 pictures land beside the plan in art/<name>.png`;
 
-const has = (bin) => spawnSync("/bin/sh", ["-c", `command -v ${bin}`]).status === 0;
+const has = (bin) => Boolean(which(bin));
 const RULES = "No text, letters, numbers, logos, watermarks or interface in the picture. No real person's likeness.";
 
 // Each route runs the user's own signed-in tool and returns the path of the picture it made.
@@ -51,7 +51,9 @@ const newest = (dir) => {
 };
 function run(bin, args, input, cwd) {
   return new Promise((done, fail) => {
-    const p = spawn(bin, args, { cwd, stdio: ["pipe", "pipe", "pipe"] });
+    // A program that npm installed on Windows is a .cmd, which only starts in a shell.
+    const at = which(bin), shell = /\.(cmd|bat)$/i.test(at), quote = (a) => `"${String(a).replace(/"/g, '\\"')}"`;
+    const p = spawn(shell ? quote(at) : at, shell ? args.map(quote) : args, { cwd, shell, stdio: ["pipe", "pipe", "pipe"] });
     let out = "", err = "";
     const slow = setTimeout(() => p.kill(), 300000);
     p.stdout.on("data", (d) => { out += d; });
@@ -76,7 +78,7 @@ async function make(planPath, only, forced) {
     const brief = [prompt, cut ? "The subject alone, whole, inside the frame with room around it, on a plain flat background that contrasts with it. No shadow on the ground." : "", plan.look, `Aspect ratio ${shape}.`, RULES].filter(Boolean).join("\n");
     for (const route of routes) {
       if (closed.has(route)) continue;
-      const cwd = mkdtempSync(join(tmpdir(), "motion-designer-img-"));
+      const cwd = mkdtempSync(join(tmpdir(), "ogorama-img-"));
       try {
         const made = await ROUTES[route].make(brief, refs.map((r) => resolve(base, r)), cwd), out = join(art, `${name}.png`);
         if (cut) await cutout(made, out);
@@ -105,7 +107,7 @@ async function cutout(from, to, inPlace = false) {
 
 // ---- pictures through Chrome: one format, one sheet
 async function inPage(fn) {
-  const dir = mkdtempSync(join(tmpdir(), "motion-designer-pic-"));
+  const dir = mkdtempSync(join(tmpdir(), "ogorama-pic-"));
   writeFileSync(join(dir, "a.html"), "<!doctype html><title>pictures</title>");
   const page = await openPage(pathToFileURL(join(dir, "a.html")).href, { width: 64, height: 64 });
   try {

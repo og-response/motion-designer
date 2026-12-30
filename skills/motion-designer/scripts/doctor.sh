@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-home="${MOTION_DESIGNER_HOME:-$HOME/.cache/motion-designer}"
+. "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 json=0
 [ "${1:-}" = "--json" ] && json=1
 rows=()
@@ -11,7 +10,6 @@ add() {
   rows+=("$1|$2|$3|$4|$5")
   if [ "$2" != ok ] && [ "$4" = required ]; then missing_required+=("$1"); fi
 }
-has() { command -v "$1" >/dev/null 2>&1; }
 
 if has node; then
   v=$(node -p 'process.versions.node')
@@ -23,13 +21,14 @@ fi
 
 chrome=""
 if has node; then
-  chrome=$(node --input-type=module -e "import { CHROME } from '$here/cdp.mjs'; console.log(CHROME || '')" 2>/dev/null || true)
+  chrome=$(node "$here/cdp.mjs" where 2>/dev/null || true)
 fi
-if [ -n "$chrome" ]; then add chrome ok "$("$chrome" --version 2>/dev/null | grep -Eo '[0-9]+(\.[0-9]+)+' | head -1)" required "draws every frame: $chrome"
+if [ -n "$chrome" ]; then add chrome ok "${chrome%%|*}" required "draws every frame: ${chrome#*|}"
 else add chrome missing "" required "draws every frame (Chrome, Chromium or Chrome for Testing)"; fi
 
-if has python3 && python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null; then
-  add python3 ok "$(python3 -c 'import platform; print(platform.python_version())')" required "music analysis, cuts, voiceover, single-file build"
+if [ -n "$python" ]; then
+  as=""; [ "$python" = python3 ] || as="; here it is called $python"
+  add python3 ok "$("$python" -c 'import platform; print(platform.python_version())' | tr -d '\r')" required "music analysis, cuts, voiceover, single-file build$as"
 else
   add python3 missing "" required "music analysis, cuts, voiceover, single-file build (Python 3.9+)"
 fi
@@ -51,19 +50,19 @@ if [ -z "$blender" ]; then add blender missing "" optional "films modelled and m
 elif [ "${blender%%.*}" -ge 5 ]; then add blender ok "${blender%%|*}" optional "films modelled and moved in 3D: ${blender#*|}"
 else add blender old "${blender%%|*}" optional "films modelled and moved in 3D (Blender 5 or newer)"; fi
 
-tts="${MOTION_DESIGNER_TTS_PYTHON:-$home/chatterbox/bin/python}"
+tts="$(setting TTS_PYTHON)"; tts="${tts:-$(venv_python "$home/chatterbox")}"
 if [ -x "$tts" ]; then add chatterbox ok "installed" optional "natural voiceover: $tts"
 else add chatterbox missing "" optional "natural voiceover (local, about 4 GB)"; fi
 
-kokoro="${MOTION_DESIGNER_KOKORO_PYTHON:-$home/kokoro/bin/python}"
+kokoro="$(setting KOKORO_PYTHON)"; kokoro="${kokoro:-$(venv_python "$home/kokoro")}"
 if [ -x "$kokoro" ]; then add kokoro ok "installed" optional "light voiceover: $kokoro"
 else add kokoro missing "" optional "light voiceover, preset voices (local, about 0.6 GB)"; fi
 
-ace="${MOTION_DESIGNER_ACESTEP:-$home/ACE-Step-1.5}"
-if [ -n "${MOTION_DESIGNER_ACESTEP_URL:-}" ]; then
-  if curl -fsS -m 5 "$MOTION_DESIGNER_ACESTEP_URL/health" >/dev/null 2>&1; then add acestep ok "server" optional "original music on $MOTION_DESIGNER_ACESTEP_URL"
-  else add acestep missing "" optional "original music: no answer from $MOTION_DESIGNER_ACESTEP_URL"; fi
-elif [ -x "$ace/.venv/bin/python" ] && [ -d "$ace/checkpoints/acestep-v15-turbo" ]; then add acestep ok "installed" optional "original music: $ace"
+ace="$(setting ACESTEP)"; ace="${ace:-$home/ACE-Step-1.5}"; server="$(setting ACESTEP_URL)"
+if [ -n "$server" ]; then
+  if curl -fsS -m 5 "$server/health" >/dev/null 2>&1; then add acestep ok "server" optional "original music on $server"
+  else add acestep missing "" optional "original music: no answer from $server"; fi
+elif [ -x "$(venv_python "$ace/.venv")" ] && [ -d "$ace/checkpoints/acestep-v15-turbo" ]; then add acestep ok "installed" optional "original music: $ace"
 else add acestep missing "" optional "recorded-sounding music, made locally (about 11 GB); score.mjs needs nothing"; fi
 
 if [ "$json" = 1 ]; then
@@ -73,11 +72,12 @@ if [ "$json" = 1 ]; then
     fix=""
     [ "$status" != ok ] && [[ "$name" != codex && "$name" != agy ]] && fix="bash $here/install.sh $name"
     [ "$i" -gt 0 ] && printf ','
+    what="${what//\\//}"
     printf '{"name":"%s","status":"%s","version":"%s","need":"%s","for":"%s","install":"%s"}' "$name" "$status" "$version" "$need" "$what" "$fix"
   done
   printf ']\n'
 else
-  echo "motion-designer doctor"
+  echo "ogorama doctor"
   for row in "${rows[@]}"; do
     IFS='|' read -r name status version need what <<< "$row"
     mark="✓"; [ "$status" != ok ] && mark="✗"

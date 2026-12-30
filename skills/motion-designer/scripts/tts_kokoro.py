@@ -7,9 +7,10 @@ import numpy as np
 import soundfile as sf
 from kokoro_onnx import Kokoro
 
-home = Path(os.environ.get("MOTION_DESIGNER_HOME", Path.home() / ".cache/motion-designer"))
-models = Path(os.environ.get("MOTION_DESIGNER_KOKORO_MODELS", home / "kokoro/models"))
-lines, cache = json.loads(Path(sys.argv[1]).read_text()), Path(sys.argv[2])
+from settings import HOME, setting
+
+models = Path(setting("KOKORO_MODELS", HOME / "kokoro/models"))
+lines, cache = json.loads(Path(sys.argv[1]).read_text("utf-8")), Path(sys.argv[2])
 cache.mkdir(parents=True, exist_ok=True)
 kokoro = Kokoro(str(models / "kokoro-v1.0.onnx"), str(models / "voices-v1.0.bin"))
 voices = set(kokoro.get_voices())

@@ -1,19 +1,18 @@
 import argparse
 import json
 import math
-import os
 import shutil
 import subprocess
 import tempfile
 import wave
 from pathlib import Path
 
+from settings import HOME, setting, venv_python
 from sound import audio, mix as mix_tracks, samples
 
 HERE = Path(__file__).resolve().parent
-HOME = Path(os.environ.get("MOTION_DESIGNER_HOME", Path.home() / ".cache/motion-designer"))
-TTS_PYTHON = Path(os.environ.get("MOTION_DESIGNER_TTS_PYTHON", HOME / "chatterbox/bin/python"))
-KOKORO_PYTHON = Path(os.environ.get("MOTION_DESIGNER_KOKORO_PYTHON", HOME / "kokoro/bin/python"))
+TTS_PYTHON = Path(setting("TTS_PYTHON", venv_python(HOME / "chatterbox")))
+KOKORO_PYTHON = Path(setting("KOKORO_PYTHON", venv_python(HOME / "kokoro")))
 VOICE_EQ = [["highpass", 85, 0.707, 0], ["peak", 280, 1.1, -2.5], ["peak", 3300, 1.3, 2.5], ["peak", 9500, 1, 1.5]]
 
 
@@ -73,7 +72,7 @@ def speak(spec, backend, cache, tmp):
     if not todo:
         return
     jobs = [{**ln, "settings": spec["voices"].get(ln["voice"], {}), "plain": ln["plain"]} for ln in todo]
-    (tmp / "lines.json").write_text(json.dumps(jobs))
+    (tmp / "lines.json").write_text(json.dumps(jobs), "utf-8")
     if backend == "kokoro":
         if not KOKORO_PYTHON.exists():
             raise SystemExit(f"Kokoro is not set up at {KOKORO_PYTHON}. Ask the user, then run: bash {HERE / 'install.sh'} kokoro "
@@ -92,7 +91,7 @@ def main():
     ap.add_argument("--backend")
     a = ap.parse_args()
     path = Path(a.script).resolve()
-    spec = json.loads(path.read_text())
+    spec = json.loads(path.read_text("utf-8"))
     base = path.parent
     backend = a.backend or spec.get("backend", "chatterbox")
     fps = spec.get("fps", 60)

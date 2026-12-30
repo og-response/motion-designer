@@ -140,7 +140,7 @@ def main():
     ap.add_argument("--lufs", type=float, default=-16)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    film = json.loads(Path(a.cues).read_text())
+    film = json.loads(Path(a.cues).read_text("utf-8"))
     length = film["frames"] / film["fps"]
     n = round(length * SR)
     left, right = [0.0] * n, [0.0] * n

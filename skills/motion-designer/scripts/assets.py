@@ -4,6 +4,8 @@ import json
 import mimetypes
 from pathlib import Path
 
+import settings
+
 TYPES = {".ttf": "font/ttf", ".otf": "font/otf", ".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml"}
 
 
@@ -40,12 +42,12 @@ def main():
     sym = {}
     if a.sym:
         folder = Path(a.sym)
-        for key, size in json.loads((folder / "manifest.json").read_text()).items():
+        for key, size in json.loads((folder / "manifest.json").read_text("utf-8")).items():
             name, weight = key.split("@")
             sym[key] = {"src": data_uri(folder / f"{name}__{weight}.png"), "w": round(size["w"], 4), "h": round(size["h"], 4)}
 
     out = Path(a.out)
-    out.write_text("window.ASSETS = " + json.dumps({"fonts": fonts, "img": img, "sym": sym}, separators=(",", ":")) + ";\n")
+    out.write_text("window.ASSETS = " + json.dumps({"fonts": fonts, "img": img, "sym": sym}, separators=(",", ":")) + ";\n", "utf-8")
     print(f"{out}: {len(fonts)} fonts, {len(img)} images, {len(sym)} symbols, {out.stat().st_size / 1e6:.2f} MB")
     heavy = [path for _, path in a.img if path.lower().endswith(".png") and Path(path).stat().st_size > 1.5e6]
     if heavy:

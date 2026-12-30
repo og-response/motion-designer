@@ -107,7 +107,7 @@ def rms(x, a, b):
 def spectral(path):
     with tempfile.TemporaryDirectory() as t:
         audio("features", path, f"{t}/f.json")
-        return json.loads(Path(t, "f.json").read_text())
+        return json.loads(Path(t, "f.json").read_text("utf-8"))
 
 
 def attacks(env):
@@ -152,7 +152,7 @@ def summary(bars, bpm):
 def draw_sheet(path, out, bars, bar_len):
     lines = [{"at": b["start"], "strong": b["bar"] % 4 == 1, "mark": b["mark"], "len": bar_len} for b in bars]
     with tempfile.TemporaryDirectory() as t:
-        Path(t, "bars.json").write_text(json.dumps(lines))
+        Path(t, "bars.json").write_text(json.dumps(lines), "utf-8")
         audio("picture", path, out, f"{t}/bars.json")
 
 
@@ -214,7 +214,7 @@ def main():
         draw_sheet(a.track, a.sheet, bars, bar_len)
         print(a.sheet)
     if a.json:
-        with open(a.json, "w") as f:
+        with open(a.json, "w", encoding="utf-8") as f:
             json.dump({"bpm": bpm, "beats_per_bar": a.beats_per_bar, "bar1": bar1, "downbeat_margin": round(margin, 3), "bars": bars}, f, indent=1)
 
 

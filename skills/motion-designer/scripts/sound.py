@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import settings
+
 TOOL = Path(__file__).resolve().parent / "audio.mjs"
 
 
@@ -28,5 +30,5 @@ def mix(spec, base):
     """Runs an audio.mjs mix; paths in the spec are relative to `base`."""
     with tempfile.TemporaryDirectory() as t:
         path = Path(t, "mix.json")
-        path.write_text(json.dumps(spec))
+        path.write_text(json.dumps(spec), "utf-8")
         return audio("mix", path, "--base", base)
