@@ -529,10 +529,10 @@ function apply(t) { showCut($.cut, t, CUT); }
 """, text), "utf-8")
         return folder
 
-    def frames(self, folder, kind, shot, numbers, colour):
+    def frames(self, folder, kind, shot, numbers, colour, size=(320, 180)):
         (folder / kind).mkdir(exist_ok=True)
         for f in numbers:
-            write_png(folder / kind / f"{shot}_{f:04d}.png", 320, 180, lambda x, y: colour(f, x, y))
+            write_png(folder / kind / f"{shot}_{f:04d}.png", *size, lambda x, y: colour(f, x, y))
 
     def test_check_names_what_is_missing_broken_or_odd(self):
         folder = self.film("frames-check")
@@ -546,6 +546,9 @@ function apply(t) { showCut($.cut, t, CUT); }
         self.assertRegex(p.stdout, r"WARN  a: frames unlike both neighbours: 6 at \d+,\d+\.")
         self.assertNotIn("WARN  b", p.stdout)
         self.assertIn("all 24 frames of the film are there", p.stdout)
+        self.frames(folder, "frames", "a", range(12), lambda f, x, y: (240, 240, 240) if f == 6 and x < 60 and y > 290 else (60 + 4 * f, 60, 90), (180, 320))
+        x, y = map(int, re.search(r"unlike both neighbours: 6 at (\d+),(\d+)\.", run("node", SCRIPTS / "blender.mjs", "check", folder).stdout).groups())
+        self.assertTrue(x < 60 and 285 < y < 320, (x, y))
         (folder / "frames/b_0009.png").write_bytes(b"cut short")
         p = run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False)
         self.assertEqual(p.returncode, 1)

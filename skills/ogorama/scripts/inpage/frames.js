@@ -32,11 +32,11 @@ window.FRAMES = (() => {
   // more than is usual in this shot, is a light that blinks, a part that pops, a frame that broke.
   const W = 240, H = 135, TW = 8, TH = 9, COLS = W / TW, ROWS = H / TH;
   async function read(url) {
-    const im = await load(url), g = canvas(W, H).getContext("2d", { willReadFrequently: true }), size = `${im.width}x${im.height}`, k = im.width / W, t = new Float32Array(COLS * ROWS);
+    const im = await load(url), g = canvas(W, H).getContext("2d", { willReadFrequently: true }), size = `${im.width}x${im.height}`, k = im.width / W, ky = im.height / H, t = new Float32Array(COLS * ROWS);
     g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, W, H); im.close();
     const d = g.getImageData(0, 0, W, H).data;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; t[Math.floor(y / TH) * COLS + Math.floor(x / TW)] += (0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]) / 255 / TW / TH; }
-    return { size, k, t, mean: t.reduce((a, b) => a + b) / t.length };
+    return { size, k, ky, t, mean: t.reduce((a, b) => a + b) / t.length };
   }
   async function check(list) {
     const got = new Array(list.length).fill(null), broken = [];
@@ -48,7 +48,7 @@ window.FRAMES = (() => {
       if (!a || !b || !c || list[i + 1].frame - list[i - 1].frame !== 2) continue;
       let most = 0, where = 0;
       for (let j = 0; j < b.t.length; j++) { const lo = Math.min(a.t[j], c.t[j]), hi = Math.max(a.t[j], c.t[j]), d = b.t[j] > hi ? b.t[j] - hi : lo - b.t[j]; if (d > most) { most = d; where = j; } }
-      pops.push({ frame: list[i].frame, most, x: Math.round(((where % COLS) + 0.5) * TW * b.k), y: Math.round((Math.floor(where / COLS) + 0.5) * TH * b.k) });
+      pops.push({ frame: list[i].frame, most, x: Math.round(((where % COLS) + 0.5) * TW * b.k), y: Math.round((Math.floor(where / COLS) + 0.5) * TH * b.ky) });
     }
     const usual = pops.map((p) => p.most).sort((a, b) => a - b)[pops.length >> 1] || 0, seen = got.filter(Boolean);
     return { broken, sizes: [...new Set(seen.map((g) => g.size))], dark: Math.max(0, ...seen.map((g) => g.mean)) < 0.02, stands: pops.filter((p) => p.most > Math.max(0.12, usual * 2.2)) };
