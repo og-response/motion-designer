@@ -379,8 +379,8 @@ def hold(lane):
     except ImportError:
         import msvcrt
         while True:
-            try: lane.seek(0); return msvcrt.locking(lane.fileno(), msvcrt.LK_LOCK, 1)
-            except OSError: pass      # it gives up after ten seconds; the other frame may take longer
+            try: lane.seek(0); return msvcrt.locking(lane.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError: time.sleep(.05)
     fcntl.flock(lane, fcntl.LOCK_EX)
 
 
@@ -422,5 +422,5 @@ def main():
             r.filepath = raw if own else part; bpy.ops.render.render(write_still=True)
             if own: develop(raw, part, now("exposure", t, 0), f); os.remove(raw)
             a = time.time() - a; os.replace(part, path)
-            if not o["flat"]: time.sleep(min(3, max(.2, .12 * a)))
+        if not o["flat"]: time.sleep(min(3, max(.2, .12 * a)))      # outside the lock: here another film gets its turn
         print(f"frame {f} {a:.2f}s", flush=True)
