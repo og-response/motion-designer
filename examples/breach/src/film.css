@@ -1,0 +1,7 @@
+:root { --bg: #04070F; --ink: #F4EFE4; --sans: "Mono", monospace; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg); color: var(--ink); font-family: var(--sans); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
+#stage { position: relative; overflow: hidden; background: var(--bg); contain: strict; }
+.t { display: inline-block; white-space: nowrap; line-height: 1.1; vertical-align: top; font-weight: 800; letter-spacing: -0.045em; }
+.say { position: absolute; left: 0; right: 0; top: 300px; text-align: center; }
+.say .t { font-size: 104px; padding: 22px 40px 28px; background: var(--ink); color: #04070F; }

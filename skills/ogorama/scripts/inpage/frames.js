@@ -15,7 +15,8 @@ window.FRAMES = (() => {
   }
   const load = (url) => (url.includes("#t=") ? moment(url) : still(url));
   const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
-  const png = (c) => new Promise((r) => c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/png"));
+  // Not canvas.toBlob: it waits for an idle moment that a headless page never has.
+  const png = async (c) => c.toDataURL("image/png").split(",")[1];
 
   async function sheet(tiles, cols, width) {
     const first = await load(tiles[0].url), h = Math.round((width * first.height) / first.width), rows = Math.ceil(tiles.length / cols);

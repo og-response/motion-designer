@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--font", type=pair, action="append", default=[])
     ap.add_argument("--img", type=pair, action="append", default=[])
     ap.add_argument("--sym")
+    ap.add_argument("--text", type=pair, action="append", default=[], help="a file's words, as ASSETS.text.name")
     a = ap.parse_args()
 
     fonts = []
@@ -46,8 +47,10 @@ def main():
             name, weight = key.split("@")
             sym[key] = {"src": data_uri(folder / f"{name}__{weight}.png"), "w": round(size["w"], 4), "h": round(size["h"], 4)}
 
+    text = {name: Path(path).read_text(encoding="utf-8") for name, path in a.text}
+
     out = Path(a.out)
-    out.write_text("window.ASSETS = " + json.dumps({"fonts": fonts, "img": img, "sym": sym}, separators=(",", ":")) + ";\n", "utf-8")
+    out.write_text("window.ASSETS = " + json.dumps({"fonts": fonts, "img": img, "sym": sym, "text": text}, separators=(",", ":")) + ";\n", "utf-8")
     print(f"{out}: {len(fonts)} fonts, {len(img)} images, {len(sym)} symbols, {out.stat().st_size / 1e6:.2f} MB")
     heavy = [path for _, path in a.img if path.lower().endswith(".png") and Path(path).stat().st_size > 1.5e6]
     if heavy:

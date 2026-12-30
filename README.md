@@ -22,6 +22,11 @@ Until version 3 it was called motion-designer; [what that changes](#update).
 Lights Out: a whole night race in one minute, every car, spark and engine note made by code in Blender and Python.
 What it taught is now the skill's 3D route. [How it was made](examples/lights-out).
 
+[![Breach, an orca made of its own source code](examples/breach/poster.jpg)](examples/breach/preview.mp4)
+
+Breach: a page of code turns out to be the sea, and an orca written in the same code leaps out of it. Every letter on
+screen is the film's own source. It is the example of the letters route. [How it was made](examples/breach).
+
 [![The skill's launch film](docs/launch-film/poster.jpg)](docs/launch-film/preview.mp4)
 
 The skill's own launch film, made with it in one Claude Code session under its first name. The music was generated
@@ -154,13 +159,13 @@ does them: small items floating in a dark void, purple gradients, everything fad
 ```
 skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
-  reference/     brief, types, look, motion, effects, pictures, music, voiceover, phone, desktop, capture, checking, rights, setup
-  templates/     the shared engine and starters: reel, street, blender, blank, mobile, desktop, story, overlay, cover
-  scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, build_single, doctor
+  reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup
+  templates/     the shared engine and starters: reel, street, blender, blank, mobile, desktop, story, letters, overlay, cover
+  scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
 evals/           behaviour evals for claude plugin eval
-examples/        Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
+examples/        Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
 docs/launch-film the skill's own film
 docs/showreel    the skill's showreel
 site/            the site, published to designer.ostinos.com by .github/workflows/pages.yml
@@ -177,6 +182,7 @@ Windows.
 | films, checks, renders, music, sounds | Node 22+ and Chrome, Chromium or Chrome for Testing (`CHROME=/path` picks one) |
 | cutting a track, voiceover, single file | Python 3.9+ with the standard library |
 | 3D films | Blender (`install.sh blender` after your yes, or [blender.org](https://www.blender.org/download/)) |
+| comparing a film with other videos (`unique.py`) | ffmpeg and numpy |
 | pictures | `codex` or `agy` signed in to your own account, or the browser; they spend that subscription's limits |
 | SF Symbols, cutting a subject out | Swift, on macOS |
 | recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`OGORAMA_ACESTEP_URL`) |

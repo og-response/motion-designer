@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -44,11 +44,14 @@ export const CHROME = [
   ...(process.platform === "win32" ? ["ProgramFiles(x86)", "ProgramFiles"].filter((k) => process.env[k]).map((k) => join(process.env[k], "Microsoft", "Edge", "Application", "msedge.exe")) : []),
 ].find((p) => p && existsSync(p));
 
+// How Chrome talks to the graphics chip. OGORAMA_ANGLE overrides it: d3d11, gl, vulkan, metal.
+const ANGLE = setting("ANGLE") || { darwin: "metal" }[process.platform];
+
 export async function openPage(url, { width = 1440, height = 1440, scale = 1 } = {}) {
   if (!CHROME) throw new Error("Chrome not found: run scripts/doctor.sh, or set CHROME to a Chrome or Chromium binary");
   const profile = mkdtempSync(join(tmpdir(), "ogorama-"));
   const headless = basename(CHROME).startsWith("chrome-headless-shell") ? [] : ["--headless=new"];
-  const gpu = setting("GPU") === "0" ? ["--disable-gpu"] : ["--enable-gpu", "--ignore-gpu-blocklist", ...(process.platform === "darwin" ? ["--use-angle=metal"] : [])];
+  const gpu = setting("GPU") === "0" ? ["--disable-gpu"] : ["--enable-gpu", "--ignore-gpu-blocklist", ...(ANGLE ? [`--use-angle=${ANGLE}`] : [])];
   const chrome = spawn(CHROME, [
     ...headless, ...gpu, "--disable-gpu-vsync", "--disable-frame-rate-limit", "--hide-scrollbars", "--mute-audio",
     "--autoplay-policy=no-user-gesture-required", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
@@ -101,6 +104,7 @@ async function connect(chrome, url, { scale, width, height }, quit) {
   });
   const port = new URL(wsUrl).port;
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  if (setting("LOG")) chrome.stderr.on("data", (d) => appendFileSync(setting("LOG"), d));
   const ws = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
 
@@ -145,10 +149,20 @@ async function connect(chrome, url, { scale, width, height }, quit) {
   await send("Page.navigate", { url });
   await loaded;
 
-  const evaluate = async (expression) => {
+  const ask = async (expression) => {
     const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
+  };
+  // Node's WebSocket drops a message over some 4 MB without a word, so a long answer is fetched in pieces.
+  const PIECE = 2e6;
+  const evaluate = async (expression) => {
+    const v = await ask(`(async () => { const v = JSON.stringify(await (0, eval)(${JSON.stringify(expression)})); if (v === undefined || v.length <= ${PIECE}) return v; window.__answer = v; return v.length; })()`);
+    if (typeof v !== "number") return v === undefined ? undefined : JSON.parse(v);
+    let all = "";
+    while (all.length < v) all += await ask(`__answer.slice(${all.length}, ${all.length + PIECE})`);
+    await ask("delete window.__answer");
+    return JSON.parse(all);
   };
   const screenshot = async () => {
     const r = await send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false, optimizeForSpeed: false });

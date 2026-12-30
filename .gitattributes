@@ -4,3 +4,4 @@
 *.png binary
 *.woff2 binary
 *.hdr binary
+*.ttf binary

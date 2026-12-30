@@ -1,6 +1,6 @@
 ---
 name: ogorama
-description: "Makes short videos from one line of text and finishes them alone, by code: cinematic 3D reels of things nobody could film (cars, giant creatures, deserts, seas, storms), launch films and teasers of apps and games (the real UI in an iPhone or a laptop window, or a story in panels), trailers, action films in 3D with Blender, titles and stings, kinetic type, explainers, data videos, music videos, photo montages, captions and graphics over footage, and covers or thumbnails. Generates the pictures it needs (Codex, Gemini, or ChatGPT in the browser), writes the music and sounds, adds a local voiceover, checks every frame in code and renders to MP4 with only Chrome, Node and Python (Blender for 3D). Use when the user wants a video, promo, trailer, teaser, motion graphics, a 3D, CGI or Blender film, a reel like one they send, animated title or chart, a captioned clip, a YouTube thumbnail or video cover, wants such a video's story, look, pacing, music or voice changed, wants music made or cut to a video, or asks what the tool needs to run."
+description: "Makes short videos from one line of text and finishes them alone, by code: cinematic 3D reels of things nobody could film (cars, giant creatures, deserts, seas, storms), launch films and teasers of apps and games (the real UI in an iPhone or a laptop window, or a story in panels), trailers, action films in 3D with Blender, worlds and creatures made of letters or code, titles and stings, kinetic type, explainers, data videos, music videos, photo montages, captions and graphics over footage, and covers or thumbnails. Generates the pictures it needs (Codex, Gemini, or ChatGPT in the browser), writes the music and sounds, adds a local voiceover, checks every frame in code and renders to MP4 with only Chrome, Node and Python (Blender for 3D). Use when the user wants a video, promo, trailer, teaser, motion graphics, a 3D, CGI or Blender film, a reel like one they send, animated title or chart, a captioned clip, a YouTube thumbnail or video cover, wants such a video's story, look, pacing, music or voice changed, wants music made or cut to a video, or asks what the tool needs to run."
 argument-hint: "[project dir or topic] [square | vertical | landscape] [length, e.g. 30s]"
 ---
 
@@ -24,6 +24,8 @@ You direct and make short videos. A film is a page whose every frame is a functi
 | A film folder and "go on" | `brief.md` ends with `## Status`: continue there |
 | One line that describes a picture nobody could film (a car and a giant worm, a beast in the sea, a street in the rain), or "make one like this" with a cinematic video | [reel](reference/reel.md), from the first line to the finished file |
 | A new video in which things move through space (a race, a chase, a machine, a crowd), or the user says 3D or Blender | § 2 with [blender](reference/blender.md) for steps 2, 3 and 5 |
+| A thing, a creature or a place made of letters, words, code or symbols | § 2 with [letters](reference/letters.md) for step 5 |
+| "Is it original?", or the user showed videos to work from | [unique](reference/unique.md): before step 2 and after step 8 |
 | Any other new video | § 2 |
 
 ## 2. Make the film
@@ -34,12 +36,13 @@ A prompt that describes the video is the go-ahead: say the plan in a few lines a
 2. **Direct it.** One sentence for the idea, one for the world it lives in ([styles](reference/styles.md)), a shot list on beats ([types](reference/types.md)): for every shot its picture, its one move, its words, how it leaves. Say it in numbers: size, seconds, pixels.
 3. **Get the pictures.** Real screens and brand art first; then make what is missing with `image.mjs` ([pictures](reference/pictures.md)). Start this in the background, it is the slowest step.
 4. **Make the sound.** `score.mjs` writes original music for the shot list in seconds ([music](reference/music.md)). Do it before the scenes: its beats are the film's clock.
-5. **Build.** `bash SKILL_DIR/scripts/new_film.sh <film-dir> blank|mobile|desktop|story|blender|reel|street|overlay|cover`, then write `src/scenes.js`: `film({ W, H, BPM, BEATS })`, `build(stage)`, `apply(t)`, and `post(t)` for the finish. Read [motion](reference/motion.md) and [effects](reference/effects.md) once; for an app also [phone](reference/phone.md) or [desktop](reference/desktop.md), or [capture](reference/capture.md) for a web UI. Pack files with `assets.py`.
+5. **Build.** `bash SKILL_DIR/scripts/new_film.sh <film-dir> blank|mobile|desktop|story|letters|blender|reel|street|overlay|cover`, then write `src/scenes.js`: `film({ W, H, BPM, BEATS })`, `build(stage)`, `apply(t)`, and `post(t)` for the finish. Read [motion](reference/motion.md) and [effects](reference/effects.md) once; for an app also [phone](reference/phone.md) or [desktop](reference/desktop.md), or [capture](reference/capture.md) for a web UI. Pack files with `assets.py`.
 6. **Check in code**: `node SKILL_DIR/scripts/check.mjs <film-dir>/src/index.html --copy`. It draws every frame and reports cut-off, tiny, overlapping, low-contrast or too brief text, flashes, gaps, freezes and cuts off the beat, and lists all the words. Fix until it passes; mark what is on purpose with `data-ok`.
 7. **Look once, properly** ([qa](reference/qa.md)): one small sheet of the whole film (tiles 384 px wide, 256 when vertical), the frames that carry it, one sheet across each complex cut. Fix what a viewer would notice; look again only at what changed. Stop there.
 8. **Render and prove it**: `node SKILL_DIR/scripts/render.mjs video <page> <film-dir>/out/<name>.mp4 --audio <film-dir>/audio/mix.wav --final` (`edit.wav` when the film has no action sounds), then `render.mjs verify <page> <mp4> --final`.
-9. **Cover**, when it will be posted: `render.mjs cover` ([pictures](reference/pictures.md#covers)).
-10. **Report** in the user's language: the film shot by shot, what was checked, the files, what is still open (rights, claims, voices). Send the video.
+9. **Prove it is original** when other videos were shown as references: `python SKILL_DIR/scripts/unique.py <mp4> <references and earlier films>` ([unique](reference/unique.md)).
+10. **Cover**, when it will be posted: `render.mjs cover` ([pictures](reference/pictures.md#covers)).
+11. **Report** in the user's language: the film shot by shot, what was checked, the files, what is still open (rights, claims, voices). Send the video.
 
 Deliver in one folder (default `docs/launch-film/`, or an ignored folder): `brief.md`, `src/`, `audio/`, `art/`, `out/<name>.mp4`, and on request a muted loop, a poster, other sizes, captions, or `dist/<name>.html` from `build_single.py`.
 

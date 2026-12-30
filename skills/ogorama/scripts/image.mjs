@@ -113,7 +113,7 @@ async function inPage(fn) {
   try {
     await page.evaluate(`window.PIC = {
       open: async (u) => createImageBitmap(await (await fetch(u)).blob()),
-      png: (c) => new Promise((r) => c.toBlob(async (b) => { const x = new Uint8Array(await b.arrayBuffer()); let s = ""; for (let i = 0; i < x.length; i += 32768) s += String.fromCharCode.apply(null, x.subarray(i, i + 32768)); r(btoa(s)); }, "image/png")) }`);
+      png: async (c) => c.toDataURL("image/png").split(",")[1] }`);
     return await fn(page);
   } finally { await page.close(); rmSync(dir, { recursive: true, force: true }); }
 }

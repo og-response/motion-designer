@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|blender|reel|street|overlay|cover]" >&2; exit 2; fi
+if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|overlay|cover]" >&2; exit 2; fi
 dir="$1"
 kind="${2:-mobile}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$kind" in
-  mobile | desktop | story | blank | blender | reel | street | overlay | cover) ;;
-  *) echo "kind must be mobile, desktop, story, blank, blender, reel, street, overlay or cover, not $kind" >&2; exit 2 ;;
+  mobile | desktop | story | blank | letters | blender | reel | street | overlay | cover) ;;
+  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, overlay or cover, not $kind" >&2; exit 2 ;;
 esac
 if [ -d "$dir/src" ] && [ -n "$(ls -A "$dir/src")" ]; then
   echo "$dir/src is not empty; not overwriting it" >&2

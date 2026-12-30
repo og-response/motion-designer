@@ -5,6 +5,9 @@ window.STUDIO = (() => {
   const { W, H, FPS, frames } = window.FILM_INFO;
   const DURATION = frames / FPS;
   const clips = !!stage.querySelector("video");
+  // A canvas the graphics chip draws, marked data-behind, is the lowest layer of the stage. It is taken from the chip
+  // directly: photographed with the page, a large one costs 40 ms a time and now and then comes out black.
+  let behind = [...stage.querySelectorAll("canvas[data-behind]")];
   let S = 1, O = 1, live = null, ctx = null, acc = null, out = null, octx = null, look = null, under = null, direct = false;
   const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
   const b64 = (bytes) => {
@@ -40,7 +43,12 @@ window.STUDIO = (() => {
       await new Promise((r, x) => { under.onloadeddata = r; under.onerror = () => x(new Error(`Chrome cannot decode ${underUrl}`)); });
     }
     if (direct) {
-      try { await seek(0); await paint(); } catch (e) { direct = false; live.after(stage); live.remove(); }
+      const ground = stage.style.background;
+      if (behind.length) { behind.forEach((c) => { c.style.visibility = "hidden"; }); stage.style.setProperty("background", "transparent", "important"); }
+      try { await seek(0); await paint(); } catch (e) {
+        direct = false; live.after(stage); live.remove();
+        behind.forEach((c) => { c.style.visibility = ""; }); behind = []; stage.style.background = ground;
+      }
     }
     return { direct, look: !!look, under: under && under.duration };
   }
@@ -48,7 +56,12 @@ window.STUDIO = (() => {
   const paint = () => new Promise((resolve, reject) => {
     live.onpaint = () => {
       live.onpaint = null;
-      try { ctx.reset(); ctx.drawElementImage(stage, 0, 0); resolve(); } catch (e) { reject(e); }
+      try {
+        ctx.reset();
+        for (const c of behind) ctx.drawImage(c, c.offsetLeft * S, c.offsetTop * S, c.offsetWidth * S, c.offsetHeight * S);
+        ctx.drawElementImage(stage, 0, 0);
+        resolve();
+      } catch (e) { reject(e); }
     };
     live.requestPaint();
   });
@@ -118,6 +131,7 @@ window.STUDIO = (() => {
     let config = null;
     for (const o of options) if (!config && (await VideoEncoder.isConfigSupported(o).catch(() => ({}))).supported) config = o;
     if (!config) throw new Error(`this Chrome cannot encode ${codec} at ${out.width}x${out.height}`);
+    if (enc) enc.coder.close();
     enc = { config, quality, q: quality, cap: cap / FPS / 8, spent: [], sizes: 0, i: first, first, last, key: Math.round(key * FPS), ready: [], description: null, error: null };
     enc.coder = new VideoEncoder({
       output: (c, meta) => {
@@ -142,6 +156,7 @@ window.STUDIO = (() => {
       enc.q = Math.min(40, Math.max(enc.quality, enc.q + (over > 0 ? Math.min(1, over * 1.5) : Math.max(-0.12, over * 0.3))));
     }
     const q = enc.config.bitrateMode === "quantizer" ? { [enc.config.codec.startsWith("avc") ? "avc" : "hevc"]: { quantizer: Math.round(enc.q) } } : {};
+    if (enc.error) throw new Error(enc.error);
     enc.coder.encode(f, { keyFrame: n % enc.key === 0, ...q });
     f.close();
     while (enc.coder.encodeQueueSize > 6) await new Promise((r) => enc.coder.addEventListener("dequeue", r, { once: true }));
@@ -154,7 +169,8 @@ window.STUDIO = (() => {
     return { samples, description: enc.description, at: enc.i, done: enc.i >= enc.last };
   }
 
-  const png = (c, type = "image/png", q) => new Promise((r) => c.toBlob(async (b) => r(b64(new Uint8Array(await b.arrayBuffer()))), type, q));
+  // Not canvas.toBlob or convertToBlob: both wait for an idle moment that a headless page never has, 7 s a picture.
+  const png = async (c, type = "image/png", q) => c.toDataURL(type, q).split(",")[1];
   const still = async (t, options = {}) => png(await frame(t, options), options.type, options.q);
 
   // A contact sheet in one picture. `fresh` leaves out tiles that look like the one before.
