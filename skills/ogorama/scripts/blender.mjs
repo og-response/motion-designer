@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { home, openPage, which } from "./cdp.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const USAGE = `usage: blender.mjs finish <film-dir> [name] [--again]  all of it: the frames still missing, the sound, the checks, out/<name>.mp4 and a sheet of it, out/<name>.png
+const USAGE = `usage: blender.mjs finish <film-dir> [name] [--again]  all of it: the sound, the frames still missing, the checks, out/<name>.mp4 and a sheet of it, out/<name>.png
        blender.mjs model  <film-dir> <module>            car, worm, shark or your own: what its build() makes, from four sides on one sheet
        blender.mjs sound  <film-dir>                     src/blender/sound.py -> audio/mix.wav, over audio/edit.wav when there is music
        blender.mjs try    <film-dir> <shot> <frames> [--flat] [--scale 33] [--spp 14] [--cols 4]     test frames on one sheet
@@ -134,8 +134,11 @@ async function main() {
   }
   if (mode === "finish") {
     const page = join(dir, "src/index.html"), mp4 = join(dir, "out", `${names[0] || basename(dir)}.mp4`), mix = join(dir, "audio/mix.wav"); mkdirSync(dirname(mp4), { recursive: true });
-    run("blender.mjs", "render", dir, ...(scale ? ["--scale", scale] : []), ...(spp ? ["--spp", spp] : []), ...(again ? ["--again"] : [])); run("blender.mjs", "check", dir);
+    // What can fail in a minute goes before what takes an hour: the sound, and the page when a draft or small frames already show the whole film.
+    const lies = (kinds) => cut.shots.every((s) => s.need.every((f) => kinds.some((k) => existsSync(file(join(dir, k), s.name, f)))));
     if (existsSync(join(dir, "src/blender/sound.py"))) await sound(dir, cut);
+    if ((again || !lies(["frames"])) && lies(["frames", "draft"])) run("check.mjs", page);
+    run("blender.mjs", "render", dir, ...(scale ? ["--scale", scale] : []), ...(spp ? ["--spp", spp] : []), ...(again ? ["--again"] : [])); run("blender.mjs", "check", dir);
     run("check.mjs", page); run("render.mjs", "video", page, mp4, ...(existsSync(mix) ? ["--audio", mix] : []), "--final", "--cinema"); run("render.mjs", "verify", page, mp4, "--final");
     run("render.mjs", "sheet", mp4, mp4.replace(/mp4$/, "png"));
     return console.log(mp4);

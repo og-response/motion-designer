@@ -668,6 +668,28 @@ class Reel(unittest.TestCase):
         self.assertRegex(run("node", SCRIPTS / "blender.mjs", "sound", self.folder, timeout=600).stdout, r"sound 16\.000s: peak 0\.\d+, joint 0\.0")
         self.assertEqual(wav_frames(self.folder / "audio/mix.wav"), (16 * 44100, 44100))
 
+    def test_finish_makes_the_file_and_stops_early_when_something_is_wrong(self):
+        folder = new_film("finish", "reel")
+        scenes, sound = folder / "src/scenes.js", folder / "src/blender/sound.py"
+        s = re.sub(r'"shots": \[.*\]\n', '"shots": [["ball", 1]]\n', scenes.read_text("utf-8"))
+        self.assertIn("loop: true", s)
+        scenes.write_text(s.replace("loop: true", "loop: false"), "utf-8")
+        (folder / "src/blender/shots.py").write_text("""from kit import *
+from desert import Desert
+@shot(grade="dusk")
+def ball(n):
+    Desert(n); bpy.ops.mesh.primitive_uv_sphere_add(location=(0, 6, 2)); return lambda t: dict(at=(t, -8, 1.6), to=(0, 6, 2), lens=30)
+""", "utf-8")
+        sound.write_text("from foley import *\ndef make(s): s.engin(10)\n", "utf-8")
+        p = run("node", SCRIPTS / "blender.mjs", "finish", folder, "ball", "--scale", 20, "--spp", 2, ok=False, timeout=600)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("engin", p.stdout + p.stderr)
+        self.assertFalse(list(folder.glob("frames/*.png")), "no hour of rendering for a film whose sound cannot be made")
+        sound.write_text("from foley import *\ndef make(s): s.wind()\n", "utf-8")
+        p = run("node", SCRIPTS / "blender.mjs", "finish", folder, "ball", "--scale", 20, "--spp", 2, timeout=600)
+        self.assertNotIn("FAIL", p.stdout)
+        self.assertEqual((probe(folder / "out/ball.mp4")["video"]["width"], png_size(folder / "out/ball.png")[0] > 1000), (1080, True), p.stdout)
+
     def test_a_sheet_of_a_model(self):
         p = run("node", SCRIPTS / "blender.mjs", "model", self.folder, "shark", timeout=600)
         self.assertIn("shark", p.stdout)
