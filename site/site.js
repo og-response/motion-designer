@@ -23,6 +23,11 @@
       poster: "../examples/behind-you/poster.jpg",
       cap: "Behind You, a seamless loop made with ogorama in Blender. The car, the worm, the dust and the sound are computed, with no downloaded models and no samples.",
     },
+    street: {
+      src: "../examples/look-up/preview.mp4",
+      poster: "../examples/look-up/poster.jpg",
+      cap: "Look Up, an exact loop that began as one line of text. The town, the car, the shark, the rain and the sound are computed, with no downloaded models and no samples.",
+    },
     rolyn: {
       src: "../examples/rolyn/preview.mp4",
       poster: "../examples/rolyn/poster.jpg",

@@ -6,10 +6,11 @@ and games, titles, kinetic type, explainers, data and music videos, graphics ove
 It directs the film, models what is in it, makes the pictures it is missing, writes the music and the sounds, times
 every move to them, checks every frame in code and renders to MP4.
 
-<a href="examples/behind-you/preview.mp4"><img src="examples/behind-you/poster.jpg" width="340" alt="Behind You: a car, a desert after sunset, and what stands up out of the sand"></a>
+<a href="examples/behind-you/preview.mp4"><img src="examples/behind-you/poster.jpg" width="340" alt="Behind You: a car, a desert after sunset, and what stands up out of the sand"></a> <a href="examples/look-up/preview.mp4"><img src="examples/look-up/poster.jpg" width="340" alt="Look Up: a black car on a wet street at night, and a shark between the houses above it"></a>
 
-Behind You: a seamless 16-second loop, directed in a few chat messages. The car, the worm, the dust, the light and
-the engine are all computed: no downloaded models, no footage, no generated video. [How it was made](examples/behind-you).
+[Behind You](examples/behind-you), directed in a few chat messages, and [Look Up](examples/look-up), which began as one line.
+Both are seamless loops, and all of it is computed: the cars, the worm, the shark, the town, the dust, the rain, the light and
+the sound. No downloaded models, no footage, no generated video.
 
 Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No
 video tools, no packages, no model downloads. Only the 3D films need one more program, Blender.
