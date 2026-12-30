@@ -192,7 +192,15 @@ window.CRAFT = (() => {
     for (const k of [3, 0, 4, 1, 2]) if (!same(await pixels(times[k]), kept[k])) differs.push(times[k]);
     return differs;
   }
-  const closes = async () => { const first = await pixels(0); await seek(frames / FPS - 1e-6); return same(await pixels(frames / FPS), first); };
+  // A film drawn by a function comes back to the very same picture. One played from rendered frames has no frame after the last:
+  // there the step from the last to the first must be no bigger than the steps on either side of it.
+  async function closes() {
+    if (!FILM.played) { const first = await pixels(0); await seek(frames / FPS - 1e-6); return { ok: same(await pixels(frames / FPS), first), how: `${(frames / FPS).toFixed(3)}s equals 0s` }; }
+    const at = []; for (const f of [frames - 2, frames - 1, 0, 1]) at.push((await pixels(f / FPS)).slice());
+    const step = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+    const [before, joint, after] = [step(at[0], at[1]), step(at[1], at[2]), step(at[2], at[3])];
+    return { ok: joint <= 1.5 * Math.max(before, after) + 0.3, how: `the last frame runs on into the first (steps ${before.toFixed(2)}, ${joint.toFixed(2)}, ${after.toFixed(2)})` };
+  }
   async function matches(t, png) {
     const b = await createImageBitmap(new Blob([STUDIO.bytes(png)], { type: "image/png" })), g = STUDIO.canvas(b.width, b.height).getContext("2d", { willReadFrequently: true });
     g.drawImage(b, 0, 0);

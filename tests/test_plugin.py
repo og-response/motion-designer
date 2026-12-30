@@ -565,6 +565,17 @@ function apply(t) { showCut($.cut, t, CUT); }
         scenes.write_text(whole.replace('["a", 1]', '["a", 1, 0, 4]'), "utf-8")
         self.assertIn("cannot melt in", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
 
+    def test_the_joint_of_a_loop_made_of_frames(self):
+        folder = self.film("frames-loop")
+        scenes = folder / "src/scenes.js"
+        text = scenes.read_text("utf-8")
+        scenes.write_text(re.sub(r"film\(\{.*\}\);", "film({ W: CUT.size[0], H: CUT.size[1], FPS: CUT.fps, BPM: CUT.bpm, BEATS: cutBeats(CUT), loop: true });", text), "utf-8")
+        self.frames(folder, "frames", "a", range(12), lambda f, x, y: (60 + 6 * f, 60, 90))
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (60 + 6 * (16 - f), 60, 90))
+        self.assertIn("PASS  the loop closes: the last frame runs on into the first", check(folder / "src/index.html").stdout)
+        self.frames(folder, "frames", "b", range(5, 17), lambda f, x, y: (132 + 4 * (f - 5), 60, 90))
+        self.assertIn("FAIL  the loop closes", check(folder / "src/index.html").stdout)
+
     def test_says_what_is_wrong_with_a_cut(self):
         folder = self.film("frames-cut")
         self.assertIn("the cut has no shot c; it has a, b", run("node", SCRIPTS / "blender.mjs", "render", folder, "c", ok=False).stderr)

@@ -245,6 +245,7 @@ function cutShots(cut) {
   return cut.shots.map(([name, beats, first = 0, melt = 0]) => { const s = { name, first, melt, beat: beat + 1, at: frame(beat), n: frame(beat + beats) - frame(beat) }; beat += beats; return s; });
 }
 function showCut(el, t, cut, folder = "..") {
+  FILM.played = true;
   const f = clamp(Math.round(t * cut.fps), 0, FILM.frames - 1), shots = cutShots(cut), i = shots.findLastIndex((x) => x.at <= f), s = shots[i], over = el.nextElementSibling;
   const put = (img, shot) => {
     const name = `${shot.name}_${String(shot.first + f - shot.at).padStart(4, "0")}.png`;

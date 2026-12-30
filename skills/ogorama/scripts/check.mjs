@@ -55,7 +55,7 @@ if (film) {
     if (mounted.direct && !quick) {
       const late = await page.evaluate(`CRAFT.order(${JSON.stringify([0, end * 0.23, end * 0.51, end * 0.77, end])})`);
       report(!late.length, `frames are the same whatever order they are sought in${late.length ? ` (not at ${late.map((t) => t.toFixed(3) + "s").join(", ")})` : ""}`);
-      if (!once && info.loop) report(await page.evaluate("CRAFT.closes()"), `the loop closes: ${(info.frames / info.FPS).toFixed(3)}s equals 0s`);
+      if (!once && info.loop) { const { ok, how } = await page.evaluate("CRAFT.closes()"); report(ok, `the loop closes: ${how}`); }
     }
     report(!r.bad.length, "text can be seen and read, no stray flash, no empty gap");
     for (const line of some(r.bad)) console.log(`      ${line}`);
