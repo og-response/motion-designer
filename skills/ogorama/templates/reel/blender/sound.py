@@ -11,4 +11,4 @@ def make(s):
     dread = s.dread(7.9, S.BURST + LATE - .04, .8); s.boom(S.BURST + LATE, -.1, .85); s.pour(s.env((0, 0), (10.1, 0), (11.2, .9), (13.6, .6), (15.0, .35), (15.6, 0), (16, 0), ms=90), wide, .9)
     s.roar(12.3, 14.7, wide, pitch=33., gain=.72, breath=s.env((0, 0), (12.3, 0), (12.8, .85), (13.5, 1), (14.2, .55), (14.8, .25), (15.1, 0), (16, 0), ms=60), echo=((.31, .40, -.8), (.55, .30, .8), (.92, .20, -.4)))
     s.boom(S.FALL + .28, .05, 1.1); s.rush(S.FALL + .55, .5, .2, .9); s.bury(15.85, .35, 1.3); s.drone(e=1 + .5 * dread + .7 * s.swell(13.2, 1.2, 1.2))
-    return s.opens - S.LEAD / 30      # where on this clock the film begins
+    return s.opens - S.LEAD / s.fps      # where on this clock the film begins

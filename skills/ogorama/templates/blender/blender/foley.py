@@ -79,6 +79,6 @@ class Sound:
 def main():
     """Called by blender.mjs with one JSON argument: fps, seconds, opens (seconds into its first shot at which the film begins), out."""
     o = json.loads(sys.argv[-1])
-    try: m = importlib.import_module("sound"); s = Sound(getattr(m, "SECONDS", o["seconds"])); s.opens = o["opens"]; start = m.make(s); s.save(o["out"], start if isinstance(start, (int, float)) else 0.)
+    try: m = importlib.import_module("sound"); s = Sound(getattr(m, "SECONDS", o["seconds"])); s.opens, s.fps = o["opens"], o["fps"]; start = m.make(s); s.save(o["out"], start if isinstance(start, (int, float)) else 0.)
     except Exception:
         import traceback; traceback.print_exc(); print("SOUND FAILED", flush=True); os._exit(1)
