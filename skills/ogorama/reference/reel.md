@@ -71,6 +71,7 @@ The hero stays at the origin and the world slides past, so nothing has to come b
 | skin that swims when the body bends | noise fed with the moved position: use the `rest` attribute |
 | a slit that does not cut | it is narrower than the mesh: split into two panels there |
 | the sky shines through a mouth | close the far end of the tube |
+| a grey sky that turns purple for two seconds in the MP4 | the graphics chip's encoder: `--cinema`, which `finish` uses; `verify` measures it |
 | red specks round a lamp | bloom counted per channel: `grade="dusk"` counts brightness |
 | cars that float | wheels turn by distance ÷ radius, and there is a shadow or dust where they touch |
 

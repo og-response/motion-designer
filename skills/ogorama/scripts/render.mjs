@@ -17,12 +17,13 @@ const USAGE = `usage: render.mjs video  <page.html> <out.mp4> [--audio file] [--
   --final            drawn at 2x with motion blur (--scale 2 --blur 8)
   --size 1080x1920   the same film in another format; --out-scale 2 makes 4K out of 1080p
   --blur n           n subframes a frame, averaged in linear light;  --codec hevc;  --quality 20 (lower is better);  --rate 16 (most Mbit/s)
+  --cinema           for dark, soft pictures (3D films, footage): 20 Mbit/s at 1080p30, and no tint that comes and goes
   --under f.mp4      draws a film with a clear background over footage [--under-from s]`;
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => { const i = args.indexOf(name); return i < 0 ? fallback : args.splice(i, 2)[1]; };
 const has = (name) => { const i = args.indexOf(name); return i >= 0 && !!args.splice(i, 1); };
-const final = has("--final"), phone = has("--phone"), json = has("--json");
+const cinema = has("--cinema"), final = has("--final"), phone = has("--phone"), json = has("--json");
 const o = {
   big: Number(args[args.indexOf("--scale") + 1]) || 1, scale: Number(flag("--scale", final ? 2 : 1)), blur: Math.max(1, Math.round(Number(flag("--blur", final ? 8 : 1)))), size: flag("--size", null),
   outScale: Number(flag("--out-scale", 1)), audio: flag("--audio", null), from: Number(flag("--from", 0)), to: flag("--to", null),
@@ -61,8 +62,8 @@ async function video() {
     const first = Math.round(o.from * info.FPS), last = o.to === null ? info.frames : Math.min(info.frames, Math.round(Number(o.to) * info.FPS));
     const seconds = (last - first) / info.FPS, area = info.W * info.H * o.outScale ** 2;
     const codec = o.codec === "hevc" ? "hvc1.1.6.L153.B0" : area > 9e6 || (area > 2.3e6 && info.FPS > 30) ? "avc1.640034" : "avc1.640033";
-    const cap = o.rate ? o.rate * 1e6 : Math.round(area * info.FPS * (o.codec === "hevc" ? 0.08 : 0.13));
-    const open = (from) => page.evaluate(`STUDIO.open(${JSON.stringify({ codec, quality: o.quality, bitrate: Math.round(area * info.FPS * 0.13), cap, first: from, last })})`);
+    const cap = o.rate ? o.rate * 1e6 : Math.round(area * info.FPS * (o.codec === "hevc" ? 0.08 : cinema ? 0.32 : 0.13));
+    const open = (from) => page.evaluate(`STUDIO.open(${JSON.stringify({ codec, quality: o.quality, bitrate: Math.round(area * info.FPS * 0.13), cap, cinema, first: from, last })})`);
     let coder = await open(first), start = first, at = first, samples = [], description = null, told = 0, stuck = -1;
     while (at < last || samples.length < last - first) {
       try {
@@ -171,6 +172,7 @@ async function verify() {
       [Math.abs(v.seconds - film) < 0.02, `picture ${v.seconds.toFixed(3)}s (film ${film.toFixed(3)}s)`],
       ...(file.audio ? [[Math.abs(file.audio.seconds - film) < 0.1, `sound ${file.audio.seconds.toFixed(3)}s`]] : []),
       ...(r ? [[Math.min(...r.psnr) > 28, `frames at ${at.map((t) => t.toFixed(2)).join(", ")}s match the film (${r.psnr.map((x) => x.toFixed(0)).join(", ")} dB)`]] : []),
+      ...(r ? [[r.tint.off <= 2.5, `the colour of large areas holds (at most ${r.tint.off.toFixed(1)} levels off, at ${r.tint.at.toFixed(1)}s)${r.tint.off > 2.5 ? ": render it with --cinema" : ""}`]] : []),
       [file.faststart, "starts playing before it is fully loaded"],
     ];
     for (const [ok, what] of checks) console.log(`${ok ? "PASS" : "FAIL"}  ${what}`);

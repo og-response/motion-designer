@@ -136,7 +136,7 @@ async function main() {
     const page = join(dir, "src/index.html"), mp4 = join(dir, "out", `${names[0] || basename(dir)}.mp4`), mix = join(dir, "audio/mix.wav"); mkdirSync(dirname(mp4), { recursive: true });
     run("blender.mjs", "render", dir, ...(scale ? ["--scale", scale] : []), ...(spp ? ["--spp", spp] : []), ...(again ? ["--again"] : [])); run("blender.mjs", "check", dir);
     if (existsSync(join(dir, "src/blender/sound.py"))) await sound(dir, cut);
-    run("check.mjs", page); run("render.mjs", "video", page, mp4, ...(existsSync(mix) ? ["--audio", mix] : []), "--final"); run("render.mjs", "verify", page, mp4, "--final");
+    run("check.mjs", page); run("render.mjs", "video", page, mp4, ...(existsSync(mix) ? ["--audio", mix] : []), "--final", "--cinema"); run("render.mjs", "verify", page, mp4, "--final");
     return console.log(mp4);
   }
 

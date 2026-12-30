@@ -106,9 +106,11 @@ window.STUDIO = (() => {
 
   // Encoder: step() encodes the next frames and hands back what is ready.
   let enc = null;
-  async function open({ codec, quality, bitrate, cap, first, last, key = 2 }) {
+  async function open({ codec, quality, bitrate, cap, first, last, cinema = false, key = 2 }) {
     const base = { codec, width: out.width, height: out.height, framerate: FPS, latencyMode: "quality", ...(codec.startsWith("avc") ? { avc: { format: "avc" } } : { hevc: { format: "hevc" } }) };
-    const options = [
+    // The graphics chip's encoder rounds the faint colour of a dark, soft picture away or up, and changes its mind between key frames: a grey sky turns purple for two seconds.
+    // Chrome's own encoder keeps it still.
+    const options = cinema ? [{ ...base, bitrateMode: "variable", bitrate: cap, hardwareAcceleration: "prefer-software" }, { ...base, bitrateMode: "variable", bitrate: cap }] : [
       { ...base, bitrateMode: "quantizer", hardwareAcceleration: "prefer-hardware" },
       { ...base, bitrateMode: "variable", bitrate, hardwareAcceleration: "prefer-hardware" },
       { ...base, bitrateMode: "variable", bitrate },
@@ -203,8 +205,20 @@ window.STUDIO = (() => {
     const db = (a, b) => { let e = 0; for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; e += d * d; } return e ? 10 * Math.log10((65025 * a.length) / e) : 99; };
     const psnr = [];
     for (const t of seconds) { const film = read(await frame(t, options)); psnr.push(db(film, await at(t + 0.5 / FPS))); }
+    // The tint of 6 x 6 areas, once between every two key frames: noise and edges average out, a shift of colour stays. It counts when five of them have it.
+    const areas = (d, n = 6) => {
+      const sum = Array.from({ length: n * n }, () => [0, 0, 0, 0]);
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const i = (y * W + x) * 4, s = sum[Math.floor((y * n) / H) * n + Math.floor((x * n) / W)]; s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; s[3]++; }
+      return sum.map(([r, g, b, k]) => [(r - g) / k, (b - g) / k]);
+    };
+    const tint = { off: 0, at: 0 }, every = Math.max(2, Math.ceil(v.duration / 24) * 2);
+    for (let t = Math.min(1, v.duration / 2); t < v.duration; t += every) {
+      const f = Math.floor(t * FPS), a = areas(read(await frame(f / FPS, options))), b = areas(await at((f + 0.5) / FPS));
+      const off = a.map((x, i) => Math.max(Math.abs(x[0] - b[i][0]), Math.abs(x[1] - b[i][1]))).sort((x, y) => y - x)[4];
+      if (off > tint.off) Object.assign(tint, { off, at: t });
+    }
     const first = await at(0.5 / FPS), last = await at(v.duration - 0.5 / FPS);
-    return { psnr, loop: db(first, last), width: v.videoWidth, height: v.videoHeight, duration: v.duration };
+    return { psnr, tint, loop: db(first, last), width: v.videoWidth, height: v.videoHeight, duration: v.duration };
   }
 
   return { mount, frame, open, step, still, newSheet, tile, pages, against, small, apart, times, b64, bytes, canvas, png, get direct() { return direct; }, get live() { return live; } };

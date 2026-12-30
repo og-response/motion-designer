@@ -274,6 +274,20 @@ process.exit(0);
         self.assertIn("PASS  size 1440x1440", p.stdout)
         self.assertIn("info  with sound", p.stdout)
 
+    def test_a_dark_film_keeps_its_colour(self):
+        folder = new_film("dark", "blank")
+        page, out = folder / "src/index.html", folder / "out/dark.mp4"
+        scene = """film({ W: 480, H: 480, FPS: 30, BPM: 120, BEATS: 8, loop: false });
+function build(stage) { stage.innerHTML = '<div data-k="sky" class="full" style="background:rgb(42,39,41)"></div>'; collect(stage); }
+function apply(t) { $.sky.style.opacity = 1 - 0.02 * t; }
+function post() { return { grain: 0.04 }; }
+"""
+        (folder / "src/scenes.js").write_text(scene, "utf-8")
+        run("node", SCRIPTS / "render.mjs", "video", page, out, "--cinema")
+        self.assertRegex(run("node", SCRIPTS / "render.mjs", "verify", page, out).stdout, r"PASS  the colour of large areas holds \(at most [01]\.\d levels off")
+        (folder / "src/scenes.js").write_text(scene.replace("42,39,41", "46,38,41"), "utf-8")
+        self.assertRegex(run("node", SCRIPTS / "render.mjs", "verify", page, out, ok=False).stdout, r"PASS  frames at .*\nFAIL  the colour of large areas holds .*--cinema")
+
     def test_supersampled_video_keeps_the_film_size(self):
         out = self.dir / "out/scaled.mp4"
         run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--scale", 2, "--from", 0.5, "--to", 0.7)
