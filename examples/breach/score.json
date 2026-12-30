@@ -1,0 +1,10 @@
+{ "bpm": 120, "beats": 32, "loop": true, "chords": ["Dm", "Dm", "Bb", "F", "Dm", "Bb", "F", "C"],
+  "parts": [ { "at": 1,  "play": { "drone": 0.5, "tick": 0.35 } },
+             { "at": 5,  "play": { "drone": 0.7, "sub": 0.45, "heartbeat": 0.7 } },
+             { "at": 9,  "play": { "drone": 0.7, "sub": 0.5, "heartbeat": 0.8, "ostinato": 0.4, "strings": 0.35 } },
+             { "at": 13, "play": { "strings": 1, "pad": 0.8, "sub": 0.8, "taiko": 0.8 } },
+             { "at": 17, "play": { "pad": 0.55 } },
+             { "at": 21, "play": { "strings": 1.1, "pad": 0.9, "sub": 0.8, "taiko": 0.9, "ostinato": 0.6 } },
+             { "at": 25, "play": { "pad": 0.7, "keys": 0.5, "sub": 0.3 } },
+             { "at": 29, "play": { "drone": 0.45, "tick": 0.3, "keys": 0.25 } } ],
+  "hits": [ [13, "riser", 5, 0.8], [13, "boom", 2, 0.8], [17, "bell", 3, 0.6], [21, "reverse", 3, 0.9], [21, "boom", 4, 1], [21, "braam", 4, 0.7], [29, "bell", 3, 0.35] ] }

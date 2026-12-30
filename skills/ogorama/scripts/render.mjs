@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { aacTrack, closeSound } from "./audio.mjs";
@@ -19,6 +20,7 @@ const USAGE = `usage: render.mjs video  <page.html> <out.mp4> [--audio file] [--
   --size 1080x1920   the same film in another format; --out-scale 2 makes 4K out of 1080p
   --blur n           n subframes a frame, averaged in linear light;  --codec hevc;  --quality 20 (lower is better);  --rate 16 (most Mbit/s)
   --cinema           for dark, soft pictures (3D films, footage): 20 Mbit/s at 1080p30, and no tint that comes and goes
+  --jobs n           Chromes that draw at the same time; with motion blur up to 4, by the processor
   --under f.mp4      draws a film with a clear background over footage [--under-from s]`;
 
 const args = process.argv.slice(2);
@@ -28,7 +30,7 @@ const cinema = has("--cinema"), final = has("--final"), phone = has("--phone"), 
 const o = {
   big: Number(args[args.indexOf("--scale") + 1]) || 1, scale: Number(flag("--scale", final ? 2 : 1)), blur: Math.max(1, Math.round(Number(flag("--blur", final ? 8 : 1)))), size: flag("--size", null),
   outScale: Number(flag("--out-scale", 1)), audio: flag("--audio", null), from: Number(flag("--from", 0)), to: flag("--to", null),
-  codec: flag("--codec", "h264"), quality: Number(flag("--quality", 20)), rate: Number(flag("--rate", 0)), under: flag("--under", null), underFrom: Number(flag("--under-from", 0)),
+  codec: flag("--codec", "h264"), quality: Number(flag("--quality", 20)), rate: Number(flag("--rate", 0)), jobs: Math.round(Number(flag("--jobs", 0))), under: flag("--under", null), underFrom: Number(flag("--under-from", 0)),
   width: Number(flag("--width", phone ? 360 : 300)), fresh: Number(flag("--fresh", 0)),
 };
 const [mode, input, out, ...rest] = args;
@@ -56,30 +58,29 @@ export async function studio(pagePath, { scale = 1, outScale = 1, size = null, u
   return { page, info, mounted, options };
 }
 
-async function video() {
-  const started = Date.now();
+// One Chrome that draws stretches of the film, [first frame, last frame], as long as next() has any.
+async function worker(next, { codec, cap, tell }) {
   let { page, info, mounted, options } = await studio(input, o);
-  try {
-    const first = Math.round(o.from * info.FPS), last = o.to === null ? info.frames : Math.min(info.frames, Math.round(Number(o.to) * info.FPS));
-    const seconds = (last - first) / info.FPS, area = info.W * info.H * o.outScale ** 2;
-    const codec = o.codec === "hevc" ? "hvc1.1.6.L153.B0" : area > 9e6 || (area > 2.3e6 && info.FPS > 30) ? "avc1.640034" : "avc1.640033";
-    const cap = o.rate ? o.rate * 1e6 : Math.round(area * info.FPS * (o.codec === "hevc" ? 0.08 : cinema ? 0.32 : 0.13));
+  const stretch = async ([first, last]) => {
+    const area = info.W * info.H * o.outScale ** 2;
     const open = (from) => page.evaluate(`STUDIO.open(${JSON.stringify({ codec, quality: o.quality, bitrate: Math.round(area * info.FPS * 0.13), cap, cinema, first: from, last })})`);
-    let coder = await open(first), start = first, at = first, samples = [], description = null, told = 0, stuck = -1;
+    let coder = await open(first), start = first, at = first, samples = [], description = null, stuck = -1;
     while (at < last || samples.length < last - first) {
       try {
-        const r = await page.evaluate(`STUDIO.step(${mounted.direct ? 30 : 1}, ${await options(at / info.FPS)})`);
+        // Few frames a time when each is drawn many times: a heavy scene must answer before the time limit.
+        const r = await page.evaluate(`STUDIO.step(${mounted.direct ? (o.blur > 1 ? 10 : 30) : 1}, ${await options(at / info.FPS)})`);
         for (const x of r.samples) samples.push({ data: Buffer.from(x.data, "base64"), dur: 1, key: x.key, frame: x.frame + start - first });
+        tell(r.at - at);
         at = r.at;
         description = r.description || description;
-        if (at - first - told >= 300 && !r.done) { told = at - first; console.log(`frame ${told}/${last - first}  ${((Date.now() - started) / 1000).toFixed(0)}s`); }
         if (r.done) break;
       } catch (e) {
-        // Chrome stopped answering: keep what is whole up to the last key frame and go on from there, once per place.
+        // Chrome stopped answering, or the system took its encoder away: keep what is whole up to the last key frame and go on from there, once per place.
         const key = samples.findLastIndex((x) => x.key), again = first + (key < 0 ? 0 : samples[key].frame);
-        if (again === stuck || /look\.js|post\(t\)|Error:/.test(e.message)) throw e;
-        console.error(`after frame ${at - first}: ${e.message.split("\n")[0]}; restarting Chrome and going on from ${(again / info.FPS).toFixed(2)}s`);
+        if (again === stuck || (/look\.js|post\(t\)|Error:/.test(e.message) && !/codec|encod|context lost/i.test(e.message))) throw e;
+        console.error(`after frame ${at}: ${e.message.split("\n")[0]}; restarting Chrome and going on from ${(again / info.FPS).toFixed(2)}s`);
         samples = samples.slice(0, Math.max(0, key));
+        tell(again - at);
         stuck = start = at = again;
         await page.close().catch(() => {});
         ({ page, info, mounted, options } = await studio(input, o));
@@ -87,20 +88,41 @@ async function video() {
       }
     }
     if (samples.length !== last - first) throw new Error(`the encoder returned ${samples.length} frames for ${last - first}`);
-    samples.forEach((s, i) => { s.cts = s.frame - i; });
-    const early = Math.min(...samples.map((s) => s.cts));
-    for (const s of samples) s.cts -= early;
-    const picture = { kind: "video", entry: videoEntry(codec, Buffer.from(description, "base64"), coder.width, coder.height), timescale: info.FPS, samples, width: coder.width, height: coder.height };
-    let sound = null;
-    if (o.audio) sound = await aacTrack(o.audio, { from: o.from, seconds });
-    else if (o.under) sound = await aacTrack(o.under, { from: o.underFrom + o.from, seconds }).catch(() => null);
-    mkdirSync(dirname(resolve(out)), { recursive: true });
-    const file = writeMp4([picture, sound]);
-    writeFileSync(out, file);
     if (page.errors.length) throw new Error(`page errors: ${page.errors.slice(0, 3).join("; ")}`);
-    const took = (Date.now() - started) / 1000;
-    console.log(`${out}: ${last - first} frames, ${coder.width}x${coder.height}, ${(file.length / 1e6).toFixed(1)} MB${sound ? ", with sound" : ""}, in ${took.toFixed(0)}s (${((took * 1000) / (last - first)).toFixed(0)} ms a frame${mounted.direct ? "" : ", by screenshots: this Chrome is old, a newer one is far faster"})`);
-  } finally { await page.close(); }
+    return { first, samples, description, coder, direct: mounted.direct };
+  };
+  const parts = [];
+  try { for (let part; (part = next()); ) parts.push(await stretch(part)); } finally { await page.close(); }
+  return parts;
+}
+
+async function video() {
+  const started = Date.now(), { page, info } = await openFilm(resolve(input), { scale: 1, size: o.size });
+  await page.close();
+  const first = Math.round(o.from * info.FPS), last = o.to === null ? info.frames : Math.min(info.frames, Math.round(Number(o.to) * info.FPS));
+  const seconds = (last - first) / info.FPS, area = info.W * info.H * o.outScale ** 2;
+  const codec = o.codec === "hevc" ? "hvc1.1.6.L153.B0" : area > 9e6 || (area > 2.3e6 && info.FPS > 30) ? "avc1.640034" : "avc1.640033";
+  const cap = o.rate ? o.rate * 1e6 : Math.round(area * info.FPS * (o.codec === "hevc" ? 0.08 : cinema ? 0.32 : 0.13));
+  // One Chrome draws on one processor core: a film with motion blur is cut at key frames, and several take what is left to do.
+  const piece = 2 * info.FPS, several = o.under ? 1 : o.jobs || (o.blur > 1 ? Math.min(4, Math.floor(cpus().length / 4)) : 1);
+  const cuts = several > 1 ? Array.from({ length: Math.max(1, Math.ceil((last - first) / piece)) }, (_, k) => [first + k * piece, Math.min(last, first + (k + 1) * piece)]) : [[first, last]];
+  let drawn = 0, told = 0;
+  const tell = (n) => { drawn += n; if (drawn - told >= 240 && drawn < last - first) { told = drawn; console.log(`frame ${drawn}/${last - first}  ${((Date.now() - started) / 1000).toFixed(0)}s`); } };
+  const jobs = Math.min(several, cuts.length), left = [...cuts];
+  const parts = (await Promise.all(Array.from({ length: jobs }, () => worker(() => left.shift(), { codec, cap, tell })))).flat().sort((a, b) => a.first - b.first);
+  if (new Set(parts.map((p) => p.description)).size > 1) throw new Error("the encoders of the parts disagree: render with --jobs 1");
+  const samples = parts.flatMap((p) => { p.samples.forEach((s, i) => { s.cts = s.frame - i; }); return p.samples; }), { description, coder, direct } = parts[0];
+  const early = Math.min(...samples.map((s) => s.cts));
+  for (const s of samples) s.cts -= early;
+  const picture = { kind: "video", entry: videoEntry(codec, Buffer.from(description, "base64"), coder.width, coder.height), timescale: info.FPS, samples, width: coder.width, height: coder.height };
+  let sound = null;
+  if (o.audio) sound = await aacTrack(o.audio, { from: o.from, seconds });
+  else if (o.under) sound = await aacTrack(o.under, { from: o.underFrom + o.from, seconds }).catch(() => null);
+  mkdirSync(dirname(resolve(out)), { recursive: true });
+  const file = writeMp4([picture, sound]);
+  writeFileSync(out, file);
+  const took = (Date.now() - started) / 1000;
+  console.log(`${out}: ${last - first} frames, ${coder.width}x${coder.height}, ${(file.length / 1e6).toFixed(1)} MB${sound ? ", with sound" : ""}, in ${took.toFixed(0)}s (${((took * 1000) / (last - first)).toFixed(0)} ms a frame${direct ? "" : ", by screenshots: this Chrome is old, a newer one is far faster"})`);
 }
 
 // The finished file itself, as a viewer gets it: 18 moments, or those that are asked for.

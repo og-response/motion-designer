@@ -1,4 +1,5 @@
 import array
+import importlib.util
 import json
 import math
 import os
@@ -20,6 +21,8 @@ TMP = Path(tempfile.mkdtemp(prefix="ogorama-tests-"))
 
 
 def run(*args, ok=True, timeout=600):
+    # On Windows "bash" alone finds WSL's before Git's.
+    args = (shutil.which(args[0]) or args[0], *args[1:])
     p = subprocess.run([str(a) for a in args], capture_output=True, text=True, encoding="utf-8", timeout=timeout)
     if ok and p.returncode:
         raise AssertionError(f"{' '.join(map(str, args))} exited {p.returncode}\n{p.stdout}\n{p.stderr}")
@@ -38,6 +41,7 @@ def find_chrome():
 
 CHROME = find_chrome()
 HAVE_BROWSER = bool(CHROME)
+HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
 def new_film(name, kind="mobile"):
@@ -514,6 +518,38 @@ def find_blender():
     if not shutil.which("node"):
         return ""
     return node_eval(f"import {{ findBlender }} from {json.dumps((SCRIPTS / 'blender.mjs').as_uri())}; console.log(findBlender() || '')").stdout.strip()
+
+
+@unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")
+class LettersFilm(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = new_film("letters", "letters")
+        cls.page = cls.dir / "src/index.html"
+
+    def test_the_starter_passes_every_check(self):
+        p = check(self.page)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertNotIn("WARN", p.stdout)
+
+    def test_a_render_shared_between_chromes_is_whole(self):
+        out = self.dir / "out/shared.mp4"
+        run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--jobs", 2, "--to", 5)
+        v = probe(out)["video"]
+        self.assertEqual((v["frames"], v["seconds"]), (300, 5))
+
+    @unittest.skipUnless(HAVE_NUMPY and shutil.which("ffmpeg"), "needs ffmpeg and numpy")
+    def test_a_copy_is_told_from_another_film(self):
+        out, copy, other = (self.dir / "out" / f"{n}.mp4" for n in ["film", "copy", "other"])
+        run("node", SCRIPTS / "render.mjs", "video", self.page, out, "--to", 5)
+        run("ffmpeg", "-v", "error", "-y", "-i", out, "-vf", "crop=iw*0.88:ih*0.88,hflip,eq=gamma=1.4:saturation=0.3,pad=iw+80:ih*1.3:40:60:gray", "-crf", "30", copy)
+        run("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=540x960:rate=30:duration=6", other)
+        p = run(sys.executable, SCRIPTS / "unique.py", out, copy, other, "--json", self.dir / "out/unique.json", ok=False)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        said = {Path(v["file"]).stem: v for v in json.loads((self.dir / "out/unique.json").read_text())["videos"]}
+        self.assertTrue(said["copy"]["copied"] and said["copy"]["mirrored"], p.stdout)
+        self.assertFalse(said["other"]["copied"], p.stdout)
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")

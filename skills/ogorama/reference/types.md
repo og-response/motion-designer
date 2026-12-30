@@ -10,6 +10,7 @@
 | Kinetic type, lyric video | 10–40 s | `blank` | a line per phrase, set in space before it moves; sizes differ by three times or more |
 | Photo montage | 15–60 s | `blank` | `planes()` on each photo, cuts on the music, three lengths of shot |
 | Action in 3D: a race, a chase, a machine at work | 15–60 s | `blender` | [blender](blender.md): real events cut on beats, 1–3 s a shot, one slow-motion moment, the winner, the name |
+| Made of letters: a creature, an object, a sea of code | 10–20 s | `letters` | [letters](letters.md): a page anyone would scroll past → something moves under it → the thing, whole → back to the page, as a loop |
 | Titles or sting | 3–8 s | `blank` | one idea, one hit, the name; `loop: true` if it repeats |
 | Graphics over footage | the footage's | `overlay` | captions, names, callouts; `--under footage.mp4` on every render command |
 | Cover, thumbnail | one frame | `cover` | [pictures](pictures.md#covers) |
@@ -27,6 +28,16 @@
 | 37, 39, 40 | the clash, three crops | hard cuts, shake | none |
 | 41 | the empty throne, music gone | almost still | The throne opens after 48 hours. |
 | 45 | the name | lands on the last hit, holds 4 s | Ant Dominion |
+
+**Asked for "something like this"?** Name the technique, not the video, and say which way it can be made here:
+
+| What was shown | Way |
+|---|---|
+| letters, code or symbols that build a flower, an animal, a face | `letters`, here, in minutes |
+| a machine or a building that puts itself together, a car on a road that loops, a small world on a plinth | `blender`: the steps of the assembly as a list, `[part, from where, when]`, each part a clear ghost before it is solid |
+| a product turning in light, a brand's shapes in motion | `blender` for the product, `blank` for the shapes |
+| particles, captions or drawings over filmed footage | `overlay`; the footage's camera is not tracked, so they stay on the glass, not in the room |
+| a filmed car that turns into a robot, a creature in a real street | a video generator: paid. Say the price and wait for a yes; the titles, the cut and the sound are made here |
 
 **By place.** Social feeds: 1080 × 1920 or 1080 × 1350, understood without sound, the strongest picture in the first second; words and faces between y 288 and 1248 and x 120 and 888 at 1080 × 1920, where no app covers them (`check.mjs` warns only where a button surely lies). YouTube and sites: 1920 × 1080. Square 1440 × 1440 for posts. One film, other formats: `--size 1080x1920` and lay out from `FILM.W` and `V` (true on a vertical frame); check each format.
 
