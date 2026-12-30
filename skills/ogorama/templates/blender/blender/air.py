@@ -51,9 +51,10 @@ def sky_group(h):
 
 
 class World:
+    low = False                                           # True: the haze is dust over the ground, so what stands in it takes the colour of the horizon at any height
     def __init__(s, hour, sun=None, power=1.):
         """sun: a direction, when the hour's own does not suit the shot. power: how bright the sky and the lamp are."""
-        h = s.hour = {**HOURS[hour], **({"sun": sun} if sun else {})}; sc = bpy.context.scene; s.sky = sky_group(h); s.sun = np.array(h["sun"], float); s.sun /= np.linalg.norm(s.sun); s.dust = dict(zip(("glow", "light", "color"), h["dust"])); s.moving = []
+        h = s.hour = {**HOURS[hour], **({"sun": sun} if sun else {})}; sc = bpy.context.scene; s.power = power; s.sky = sky_group(h); s.sun = np.array(h["sun"], float); s.sun /= np.linalg.norm(s.sun); s.dust = dict(zip(("glow", "light", "color"), h["dust"])); s.moving = []
         w = bpy.data.worlds.new("Sky"); sc.world = w; w.use_nodes = True; x = Graph(w.node_tree); q = x.n("ShaderNodeGroup", out=None); q.node_tree = s.sky; x.put(q.inputs[0], x.n("ShaderNodeTexCoord", out=None).outputs["Generated"]); x.put(w.node_tree.nodes["Background"].inputs[0], q.outputs[0]); w.node_tree.nodes["Background"].inputs[1].default_value = power
         l = bpy.data.lights.new("Sun", "SUN"); l.energy, l.color, l.angle = h["watts"] * power, h["color"], h["soft"]; o = put(bpy.data.objects.new("Sun", l)); o.rotation_euler = Vector([-q for q in h.get("lamp", h["sun"])]).to_track_quat("-Z", "Y").to_euler()
 
@@ -70,5 +71,5 @@ class World:
 
     def fog(s, m, k=.0042, p=1.25, limit=1.):
         """k: how soon it thickens with distance; limit: the most of it, .16 for a hero who must stay solid."""
-        t = m.node_tree; x = Graph(t); out = next(q for q in t.nodes if q.type == "OUTPUT_MATERIAL"); src = out.inputs["Surface"].links[0].from_socket; sp = x.n("ShaderNodeSeparateXYZ", x.scale(x.n("ShaderNodeNewGeometry", out=None).outputs["Incoming"], -1), out=None); g = x.n("ShaderNodeGroup", out=None); g.node_tree = s.sky; x.put(g.inputs[0], x.n("ShaderNodeCombineXYZ", sp.outputs[0], sp.outputs[1], .012))
-        far = x.m("POWER", x.m("MULTIPLY", x.n("ShaderNodeCameraData", out=None).outputs[2], k), p); f = x.m("MULTIPLY", x.m("SUBTRACT", 1., x.m("EXPONENT", x.m("MULTIPLY", far, -1.))), limit); t.links.new(x.n("ShaderNodeMixShader", f, src, x.n("ShaderNodeEmission", x.n("ShaderNodeHueSaturation", None, 1 - .42 * s.hour.get("grey", 0), None, None, g.outputs[0]), s.hour.get("haze", .93))), out.inputs["Surface"]); return m
+        t = m.node_tree; x = Graph(t); out = next(q for q in t.nodes if q.type == "OUTPUT_MATERIAL"); src = out.inputs["Surface"].links[0].from_socket; sp = x.n("ShaderNodeSeparateXYZ", x.scale(x.n("ShaderNodeNewGeometry", out=None).outputs["Incoming"], -1), out=None); g = x.n("ShaderNodeGroup", out=None); g.node_tree = s.sky; x.put(g.inputs[0], x.n("ShaderNodeCombineXYZ", sp.outputs[0], sp.outputs[1], .012 if s.low else x.m("MAXIMUM", sp.outputs[2], .012)))
+        far = x.m("POWER", x.m("MULTIPLY", x.n("ShaderNodeCameraData", out=None).outputs[2], k), p); f = x.m("MULTIPLY", x.m("SUBTRACT", 1., x.m("EXPONENT", x.m("MULTIPLY", far, -1.))), limit); t.links.new(x.n("ShaderNodeMixShader", f, src, x.n("ShaderNodeEmission", x.n("ShaderNodeHueSaturation", None, 1 - .42 * s.hour.get("grey", 0), None, None, g.outputs[0]), s.hour.get("haze", .93) * s.power)), out.inputs["Surface"]); return m

@@ -1,4 +1,4 @@
-"""A desert that goes on for ever, at three hours of the day. One world for all shots:
+"""A desert that goes on for ever, at any hour of air.py. One world for all shots:
 
     d = Desert(n, run=lambda t: 22 * t)          # run(t): metres the ground has slid back under a hero who stays at the origin; leave it out when the hero really drives
     d.fog(material)                              # far things fade into the sky behind them: give it to every large thing you add
@@ -9,6 +9,8 @@ import mats
 from surf import Mesh, ellipsoid, to_object
 
 class Desert(World):
+    low = True
+
     def __init__(s, n, run=None, hour="dusk", first=0, seed=4, dunes=True, stones=330, ruts=.30):
         """hour: "afterglow", "dusk", "day" or "night" (air.py). ruts: how clear the tyre tracks are."""
         super().__init__(hour)
