@@ -1,0 +1,181 @@
+/// From a film to a file on all cores. The film is cut into groups of frames
+/// that each start with a keyframe, so groups can be encoded side by side.
+/// Drawing is not tied to a group: whoever is free draws the frame most
+/// wanted, so a heavy second of film keeps every core busy.
+namespace ovid
+
+/// Pictures drawn ahead of each group's encoder.
+const AHEAD: u64 = 4
+
+/// One group on its way: frames `from` to `to`, drawn up to `drawn` and
+/// encoded up to `coded`.
+struct Lane {
+    number: u64
+    drawn: u64
+    coded: u64
+    to: u64
+    /// Finished pictures; frame `n` waits in place `n % AHEAD`.
+    ready: Vec<Option<ovid.h264.Picture>>
+    /// Gone while a worker encodes with it.
+    coder: Option<ovid.h264.Encoder>
+    units: Vec<Vec<u8>>
+}
+
+/// What is done and what is next, under one lock.
+struct Board {
+    lanes: Vec<Lane>
+    /// The next group nobody has begun, of `count`, `size` frames each.
+    next: u64
+    count: u64
+    size: u64
+    total: u64
+    groups: Vec<Vec<Vec<u8>>>
+    left: u64
+    spare: Vec<ovid.h264.Picture>
+}
+
+enum Job {
+    Draw { lane: u64, n: u64, room: ovid.h264.Picture }
+    Code { lane: u64, coder: Option<ovid.h264.Encoder>, picture: Option<ovid.h264.Picture> }
+    Wait
+    Stop
+}
+
+/// Begin the next group in lane `i`, if there is one.
+fn Board.open(mut b: Board, i: u64) {
+    if b.next >= b.count { return }
+    let from = b.next * b.size
+    b.lanes[i].number = b.next
+    b.lanes[i].drawn = from
+    b.lanes[i].coded = from
+    b.lanes[i].to = std.num.min(from + b.size, b.total)
+    b.next += 1
+}
+
+/// Encoding first, as it frees pictures, and always for the group that has the
+/// most still to do: what is last to end decides how long all of it takes.
+fn Board.pick(mut b: Board, s: Spec) -> Job {
+    if b.left == 0 { return .Stop }
+    let (code, code_most) = (0u64, 0u64)
+    let (draw, draw_most) = (0u64, 0u64)
+    for i in 0..b.lanes.len() {
+        let (coded, drawn, to) = (b.lanes[i].coded, b.lanes[i].drawn, b.lanes[i].to)
+        let rest = to - coded
+        if rest > code_most && b.lanes[i].coder is .Some(_) && b.lanes[i].ready[coded % AHEAD] is .Some(_) { code = i; code_most = rest }
+        if rest > draw_most && drawn < to && drawn - coded < AHEAD { draw = i; draw_most = rest }
+    }
+    if code_most > 0 {
+        let at = b.lanes[code].coded % AHEAD
+        let coder = std.mem.replace(mut b.lanes[code].coder, .None)
+        let picture = std.mem.replace(mut b.lanes[code].ready[at], .None)
+        return .Code { lane: code, coder, picture }
+    }
+    if draw_most == 0 { return .Wait }
+    let n = b.lanes[draw].drawn
+    b.lanes[draw].drawn += 1
+    .Draw { lane: draw, n, room: b.spare.pop() ?? ovid.h264.Picture.new(s.w, s.h) }
+}
+
+/// A frame is encoded: keep it, and go on to another group after the last.
+fn Board.keep(mut b: Board, i: u64, move coder: Option<ovid.h264.Encoder>, move room: Option<ovid.h264.Picture>, move unit: Vec<u8>) {
+    if move room is .Some(p) { b.spare.push(move p) }
+    b.lanes[i].coder = move coder
+    b.lanes[i].units.push(move unit)
+    b.lanes[i].coded += 1
+    if b.lanes[i].coded < b.lanes[i].to { return }
+    b.groups[b.lanes[i].number] = std.mem.replace(mut b.lanes[i].units, Vec.new<Vec<u8>>())
+    b.left -= 1
+    b.open(i)
+}
+
+/// Draw and encode until nothing is left.
+fn work<F: Film>(f: F, s: Spec, board: std.sync.Mutex<Board>, news: std.sync.WaitFlag) {
+    let c = Canvas.new(s.w, s.h)
+    let blur = Blur.new()
+    while true {
+        match move board.with({ mut b => b.pick(s) }) {
+            .Draw { lane, n, room } => {
+                shoot(f, s, n, mut c, mut blur, mut room)
+                let done: Option<ovid.h264.Picture> = .Some(move room)
+                board.with({ mut b => b.lanes[lane].ready[n % AHEAD] = std.mem.replace(mut done, .None) })
+            }
+            .Code { lane, coder, picture } => {
+                let .Some(e) = move coder else { continue }
+                let .Some(p) = move picture else { continue }
+                let number = board.with({ mut b => b.lanes[lane].number })
+                if e.group != number { e.restart(number) }
+                std.mem.swap(mut e.src, mut p)
+                let unit = e.encode()
+                let back: Option<ovid.h264.Encoder> = .Some(move e)
+                let room: Option<ovid.h264.Picture> = .Some(move p)
+                board.with({ mut b => b.keep(lane, std.mem.replace(mut back, .None), std.mem.replace(mut room, .None), std.mem.replace(mut unit, Vec.new<u8>())) })
+            }
+            // The pictures wanted are being drawn or encoded by others.
+            .Wait => { let _ = news.wait_timeout(200000) }
+            .Stop => break
+        }
+    }
+}
+
+/// The film as an MP4 file. Its width and height must be even.
+pub fn render<F: Film + std.Shareable>(f: F, move sound: Option<ovid.mp4.Sound>) -> Vec<u8> needs { std.tasks.Tasks } {
+    render_as(f, Film.spec(f), move sound)
+}
+
+/// `render` with another size, rate or quality than the film's own. The file
+/// is the same however many cores there are.
+pub fn render_as<F: Film + std.Shareable>(f: F, s: Spec, move sound: Option<ovid.mp4.Sound>) -> Vec<u8> needs { std.tasks.Tasks } requires s.w % 2 == 0 && s.h % 2 == 0 && s.w >= 16 && s.h >= 16 {
+    let movie = by_processor(f, s)
+    movie.sound = move sound
+    ovid.mp4.write(movie)
+}
+
+/// All pictures of the film, drawn and encoded, without its sound.
+fn by_processor<F: Film + std.Shareable>(f: F, s: Spec) -> ovid.mp4.Movie needs { std.tasks.Tasks } {
+    let total = s.frames()
+    let size = s.group()
+    let count = (total + size - 1) / size
+    let width = std.tasks.Tasks.width()
+    let board = Board {
+        lanes: Vec.new<Lane>(), next: 0, count, size, total, groups: [Vec.new<Vec<u8>>() for _i in 0..count], left: count
+        spare: Vec.new<ovid.h264.Picture>()
+    }
+    // Half as many again as there are workers, so that near the end enough
+    // groups are left for all of them; but no more than one each when frames
+    // are large, for every group holds several.
+    for i in 0..std.num.min(width + if s.w * s.h > 4000000 { 0 } else { width / 2 }, count) {
+        board.lanes.push(Lane {
+            number: 0, drawn: 0, coded: 0, to: 0
+            ready: [.None for _k in 0..AHEAD], coder: .Some(ovid.h264.Encoder.new(s.w, s.h, s.quality, i)), units: Vec.new<Vec<u8>>()
+        })
+        board.open(i)
+    }
+    let shared = std.sync.Mutex.new(move board)
+    let news = std.sync.WaitFlag.new()
+    std.tasks.for_n_unordered(width, width, { _i => work(f, s, shared, news) })
+    news.close()
+    let Board { groups, .. } = std.sync.Mutex.into_inner(move shared)
+    ovid.mp4.Movie {
+        w: s.w, h: s.h, fps_num: s.fps, fps_den: 1
+        sps: ovid.h264.sequence(s.w, s.h, s.fps, 1), pps: ovid.h264.picture(), groups, sound: .None
+    }
+}
+
+/// A square that slides over a changing ground.
+@derive(Copy)
+struct Slide { speed: f32 }
+
+impl Film for Slide {
+    fn spec(f: Slide) -> Spec { Spec { w: 96, h: 64, fps: 30, length: 2.3, moments: 4 } }
+    fn draw(f: Slide, mut c: Canvas, t: f32) {
+        c.clear(gray(t / 4.0))
+        c.fill(rect(t * f.speed, 20.0, 20.0, 20.0), flat(hex(0xFF8020)))
+    }
+}
+
+test "a film is the same file on one core and on all" {
+    let f = Slide { speed: 40.0 }
+    let one = provide { std.tasks.Tasks.Deterministic } { render(f, .None) }
+    let all = provide { std.tasks.PoolTasks } { render(f, .None) }
+    assert one.len() > 1000 && one == all
+}

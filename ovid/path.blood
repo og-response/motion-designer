@@ -1,0 +1,278 @@
+/// Shapes: lines and curves, and the matrix that places them.
+namespace ovid
+
+/// Turns, scales and moves: x' = a x + c y + e, y' = b x + d y + f.
+@derive(Copy, Eq, Show)
+pub struct Matrix {
+    a: f32
+    b: f32
+    c: f32
+    d: f32
+    e: f32
+    f: f32
+}
+
+pub fn Matrix.none() -> Matrix { Matrix { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 } }
+
+/// `n` first, then `m`.
+pub fn Matrix.then(m: Matrix, n: Matrix) -> Matrix {
+    Matrix {
+        a: m.a * n.a + m.c * n.b, b: m.b * n.a + m.d * n.b
+        c: m.a * n.c + m.c * n.d, d: m.b * n.c + m.d * n.d
+        e: m.a * n.e + m.c * n.f + m.e, f: m.b * n.e + m.d * n.f + m.f
+    }
+}
+
+@inline
+pub fn Matrix.at(m: Matrix, x: f32, y: f32) -> (f32, f32) { (m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f) }
+
+/// How much longer a line gets, on average.
+pub fn Matrix.scale(m: Matrix) -> f32 { std.f32.abs(m.a * m.d - m.b * m.c).sqrt() }
+
+/// The matrix that undoes this one. One that flattens everything has none and gives zeros.
+pub fn Matrix.back(m: Matrix) -> Matrix {
+    let det = m.a * m.d - m.b * m.c
+    if std.f32.abs(det) < 0.0000001 { return Matrix { a: 0.0, b: 0.0, c: 0.0, d: 0.0, e: 0.0, f: 0.0 } }
+    let a = m.d / det
+    let b = -m.b / det
+    let c = -m.c / det
+    let d = m.a / det
+    Matrix { a, b, c, d, e: -(a * m.e + c * m.f), f: -(b * m.e + d * m.f) }
+}
+
+const MOVE: u8 = 0
+const LINE: u8 = 1
+const QUAD: u8 = 2
+const CUBIC: u8 = 3
+const CLOSE: u8 = 4
+
+/// Lines and curves, in the order they were added.
+pub struct Path {
+    kinds: Vec<u8>
+    pts: Vec<f32>
+}
+
+pub fn Path.new() -> Path { Path { kinds: Vec.new<u8>(), pts: Vec.new<f32>() } }
+
+pub fn Path.clear(mut p: Path) {
+    p.kinds.clear()
+    p.pts.clear()
+}
+
+pub fn Path.move_to(mut p: Path, x: f32, y: f32) { p.kinds.push(MOVE); p.pts.push(x); p.pts.push(y) }
+pub fn Path.line_to(mut p: Path, x: f32, y: f32) { p.kinds.push(LINE); p.pts.push(x); p.pts.push(y) }
+pub fn Path.quad_to(mut p: Path, cx: f32, cy: f32, x: f32, y: f32) {
+    p.kinds.push(QUAD)
+    for v in [cx, cy, x, y] { p.pts.push(v) }
+}
+pub fn Path.cubic_to(mut p: Path, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+    p.kinds.push(CUBIC)
+    for v in [ax, ay, bx, by, x, y] { p.pts.push(v) }
+}
+pub fn Path.close(mut p: Path) { p.kinds.push(CLOSE) }
+
+pub fn Path.add_rect(mut p: Path, x: f32, y: f32, w: f32, h: f32) {
+    p.move_to(x, y)
+    p.line_to(x + w, y)
+    p.line_to(x + w, y + h)
+    p.line_to(x, y + h)
+    p.close()
+}
+
+/// How far a cubic's handles reach to draw a quarter of a circle.
+const ROUND: f32 = 0.5522848
+
+pub fn Path.add_round_rect(mut p: Path, x: f32, y: f32, w: f32, h: f32, radius: f32) {
+    let r = std.f32.max(std.f32.min(radius, std.f32.min(w, h) / 2.0), 0.0)
+    if r < 0.01 { p.add_rect(x, y, w, h); return }
+    let k = r * (1.0 - ROUND)
+    let x1 = x + w
+    let y1 = y + h
+    p.move_to(x + r, y)
+    p.line_to(x1 - r, y)
+    p.cubic_to(x1 - k, y, x1, y + k, x1, y + r)
+    p.line_to(x1, y1 - r)
+    p.cubic_to(x1, y1 - k, x1 - k, y1, x1 - r, y1)
+    p.line_to(x + r, y1)
+    p.cubic_to(x + k, y1, x, y1 - k, x, y1 - r)
+    p.line_to(x, y + r)
+    p.cubic_to(x, y + k, x + k, y, x + r, y)
+    p.close()
+}
+
+pub fn Path.add_ellipse(mut p: Path, cx: f32, cy: f32, rx: f32, ry: f32) {
+    let kx = rx * ROUND
+    let ky = ry * ROUND
+    p.move_to(cx + rx, cy)
+    p.cubic_to(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
+    p.cubic_to(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
+    p.cubic_to(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
+    p.cubic_to(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+    p.close()
+}
+
+/// Part of a circle, from angle `from` to `to` in radians, open at both ends.
+pub fn Path.add_arc(mut p: Path, cx: f32, cy: f32, r: f32, from: f32, to: f32) {
+    let steps = std.f32.max((std.f32.abs(to - from) / 0.7853982).ceil(), 1.0)
+    let step = (to - from) / steps
+    let k = 4.0 / 3.0 * (step / 4.0).tan() * r
+    let a = from
+    p.move_to(cx + r * a.cos(), cy + r * a.sin())
+    for _i in 0..steps.to_u64() {
+        let b = a + step
+        p.cubic_to(cx + r * a.cos() - k * a.sin(), cy + r * a.sin() + k * a.cos(), cx + r * b.cos() + k * b.sin(), cy + r * b.sin() - k * b.cos(), cx + r * b.cos(), cy + r * b.sin())
+        a = b
+    }
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Path { let p = Path.new(); p.add_rect(x, y, w, h); p }
+pub fn round_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path { let p = Path.new(); p.add_round_rect(x, y, w, h, r); p }
+pub fn circle(cx: f32, cy: f32, r: f32) -> Path { let p = Path.new(); p.add_ellipse(cx, cy, r, r); p }
+pub fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Path { let p = Path.new(); p.add_ellipse(cx, cy, rx, ry); p }
+pub fn arc(cx: f32, cy: f32, r: f32, from: f32, to: f32) -> Path { let p = Path.new(); p.add_arc(cx, cy, r, from, to); p }
+pub fn line(x0: f32, y0: f32, x1: f32, y1: f32) -> Path { let p = Path.new(); p.move_to(x0, y0); p.line_to(x1, y1); p }
+
+/// A path as straight lines: points two by two, and for each piece where it
+/// ends (counted in points) and whether it closes.
+pub struct Lines {
+    pts: Vec<f32>
+    ends: Vec<u64>
+    closed: Vec<bool>
+}
+
+pub fn Lines.new() -> Lines { Lines { pts: Vec.new<f32>(), ends: Vec.new<u64>(), closed: Vec.new<bool>() } }
+
+fn Lines.clear(mut l: Lines) { l.pts.clear(); l.ends.clear(); l.closed.clear() }
+
+fn Lines.start(l: Lines) -> u64 { if l.ends.is_empty() { 0 } else { l.ends[l.ends.len() - 1] } }
+
+fn Lines.finish(mut l: Lines, closed: bool) {
+    let n = l.pts.len() / 2
+    if n == l.start() { return }
+    l.ends.push(n)
+    l.closed.push(closed)
+}
+
+/// Turn `p`, placed by `m`, into lines no farther than about a tenth of a pixel from it.
+fn Lines.trace(mut l: Lines, p: Path, m: Matrix) {
+    l.clear()
+    let at: u64 = 0
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let sx: f32 = 0.0
+    let sy: f32 = 0.0
+    for k in p.kinds {
+        if k == CLOSE {
+            l.finish(true)
+            x = sx
+            y = sy
+            continue
+        }
+        if k == MOVE {
+            l.finish(false)
+            let (nx, ny) = m.at(p.pts[at], p.pts[at + 1])
+            at += 2
+            x = nx
+            y = ny
+            sx = x
+            sy = y
+            l.pts.push(x)
+            l.pts.push(y)
+            continue
+        }
+        // After a close the next line goes on from where that piece began.
+        if l.pts.len() / 2 == l.start() { l.pts.push(x); l.pts.push(y) }
+        if k == LINE {
+            let (nx, ny) = m.at(p.pts[at], p.pts[at + 1])
+            at += 2
+            x = nx
+            y = ny
+            l.pts.push(x)
+            l.pts.push(y)
+        } else if k == QUAD {
+            let (bx, by) = m.at(p.pts[at], p.pts[at + 1])
+            let (cx, cy) = m.at(p.pts[at + 2], p.pts[at + 3])
+            at += 4
+            let bend = std.f32.abs(x - 2.0 * bx + cx) + std.f32.abs(y - 2.0 * by + cy)
+            let n = std.f32.clamp((bend * 2.5).sqrt().ceil(), 1.0, 200.0)
+            for i in 1..n.to_u64() + 1 {
+                let t = i.to_f32() / n
+                let u = 1.0 - t
+                l.pts.push(u * u * x + 2.0 * u * t * bx + t * t * cx)
+                l.pts.push(u * u * y + 2.0 * u * t * by + t * t * cy)
+            }
+            x = cx
+            y = cy
+        } else {
+            let (bx, by) = m.at(p.pts[at], p.pts[at + 1])
+            let (cx, cy) = m.at(p.pts[at + 2], p.pts[at + 3])
+            let (dx, dy) = m.at(p.pts[at + 4], p.pts[at + 5])
+            at += 6
+            let bend = std.f32.max(std.f32.abs(x - 2.0 * bx + cx) + std.f32.abs(y - 2.0 * by + cy), std.f32.abs(bx - 2.0 * cx + dx) + std.f32.abs(by - 2.0 * cy + dy))
+            let n = std.f32.clamp((bend * 7.5).sqrt().ceil(), 1.0, 300.0)
+            for i in 1..n.to_u64() + 1 {
+                let t = i.to_f32() / n
+                let u = 1.0 - t
+                l.pts.push(u * u * u * x + 3.0 * u * u * t * bx + 3.0 * u * t * t * cx + t * t * t * dx)
+                l.pts.push(u * u * u * y + 3.0 * u * u * t * by + 3.0 * u * t * t * cy + t * t * t * dy)
+            }
+            x = dx
+            y = dy
+        }
+    }
+    l.finish(false)
+}
+
+/// The part of a path between two shares of its length, 0 to 1: a line that
+/// draws itself is `p.trim(0.0, t)`. Curves come back as short lines.
+pub fn Path.trim(p: Path, from: f32, to: f32) -> Path {
+    let out = Path.new()
+    let a = std.f32.clamp(from, 0.0, 1.0)
+    let b = std.f32.clamp(to, 0.0, 1.0)
+    if b <= a { return out }
+    let l = Lines.new()
+    // Finer than a screen needs at scale 1, so it still looks smooth larger.
+    l.trace(p, Matrix { a: 8.0, d: 8.0, ..Matrix.none() })
+    let segs = l.segments()
+    let total: f32 = 0.0
+    for s in segs { total += s.length() }
+    let lo = a * total
+    let hi = b * total
+    let done: f32 = 0.0
+    let drawing = false
+    for s in segs {
+        let d = s.length()
+        if s.first { drawing = false }
+        if d > 0.0 && done + d > lo && done < hi {
+            let t0 = std.f32.max((lo - done) / d, 0.0)
+            let t1 = std.f32.min((hi - done) / d, 1.0)
+            if !drawing { out.move_to((s.x0 + (s.x1 - s.x0) * t0) / 8.0, (s.y0 + (s.y1 - s.y0) * t0) / 8.0) }
+            out.line_to((s.x0 + (s.x1 - s.x0) * t1) / 8.0, (s.y0 + (s.y1 - s.y0) * t1) / 8.0)
+            drawing = true
+        }
+        done += d
+    }
+    out
+}
+
+/// One straight line of a path, and whether it starts a piece.
+@derive(Copy)
+struct Segment { x0: f32, y0: f32, x1: f32, y1: f32, first: bool }
+
+fn Segment.length(s: Segment) -> f32 { ((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0)).sqrt() }
+
+fn Lines.segments(l: Lines) -> Vec<Segment> {
+    let out = Vec.with_capacity<Segment>(l.pts.len() / 2)
+    let from: u64 = 0
+    for i in 0..l.ends.len() {
+        let end = l.ends[i]
+        for k in from..end {
+            let last = k + 1 == end
+            if last && !l.closed[i] { break }
+            let n = if last { from } else { k + 1 }
+            out.push(Segment { x0: l.pts[k * 2], y0: l.pts[k * 2 + 1], x1: l.pts[n * 2], y1: l.pts[n * 2 + 1], first: k == from })
+        }
+        from = end
+    }
+    out
+}

@@ -1,0 +1,103 @@
+/// `ovid`: films from a description, for people on a command line and for
+/// agents over the Model Context Protocol.
+namespace ovid_studio
+
+const HELP: str = "usage: ovid film BRIEF.json OUT.mp4 [OPTIONS]    a film from a name, a claim and some facts
+       ovid make STORY.json OUT.mp4 [OPTIONS]    render a story
+       ovid look STORY.json OUT.png                      moments of every shot on one picture
+       ovid listen TRACK                                 its tempo and its drops
+       ovid speed STORY.json [SHOT]                      where the time of a frame goes
+       ovid guide                                        how a story is written
+       ovid mcp                                          serve agents on stdin and stdout
+--draft is quick and coarse, --replace writes over a file, --no-card has the
+processor do all, not an NVIDIA card: slower and larger, but the same file on
+every machine"
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let a = std.os.args()
+    if std.os.target() != std.os.Os.Windows { return provide { std.tasks.PoolTasks, ovid.Card.Absent } { told(a)? } }
+    provide { std.Unsafe, std.tasks.PoolTasks } { provide { Win, Call } { provide { Nvidia } { told(a)? } } }
+}
+
+/// `command`, with what is wrong said in a line.
+fn told(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, ovid.Card } fails { std.sys.IoError } {
+    try { command(a)? } catch {
+        Wrong { why } => { std.sys.Stdio.eprintln("ovid: $why"); 1 }
+        e => fail e
+    }
+}
+
+fn command(a: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, ovid.Card } fails { std.sys.IoError, Wrong } {
+    let what = if a.is_empty() { "" } else { a[0].clone() }
+    if what == "mcp" { serve()?; return 0 }
+    if what == "guide" { std.sys.Stdio.write_out(from_base64(GUIDE))?; return 0 }
+    if what == "listen" && a.len() == 2 { std.sys.Stdio.write_out(heard_in(a[1])?)?; return 0 }
+    if what == "look" && a.len() == 3 {
+        let (film, _, _) = tell(text_of(a[1])?, home_of(a[1]))?
+        let (png, says) = film.look_over()
+        std.sys.Fs.write(a[2], png)?
+        std.sys.Stdio.write_out("${film.told()}$says\n")?
+        return 0
+    }
+    if what == "speed" && (a.len() == 2 || a.len() == 3) {
+        let (film, _, _) = tell(text_of(a[1])?, home_of(a[1]))?
+        std.sys.Stdio.write_out(speed(film, if a.len() == 3 { std.text.parse_u64(a[2]) ?? 0 } else { 0 }))?
+        return 0
+    }
+    if (what == "make" || what == "film") && a.len() >= 3 {
+        let draft = false
+        let replace = false
+        let card = true
+        for o in a[3..] { if o == "--draft" { draft = true } else if o == "--replace" { replace = true } else if o == "--no-card" { card = false } else { fail Wrong { why: "there is no option $o" } } }
+        let made = make(text_of(a[1])?, home_of(a[1]), a[2], draft, replace, card)?
+        std.sys.Stdio.write_out(made.says)?
+        if what == "film" {
+            let (png, says) = made.film.look_over()
+            let look = "${a[2][..a[2].len() - 4]}.look.png"
+            std.sys.Fs.write(look, png)?
+            std.sys.Stdio.write_out("${made.keep(a[2], replace)}moments of it are in $look: $says\n")?
+        }
+        return 0
+    }
+    std.sys.Stdio.eprintln(HELP)
+    2
+}
+
+fn text_of(path: str) -> str needs { std.sys.Fs } fails { Wrong } { std.text.from_utf8_lossy(read_file(path)?) }
+
+fn home_of(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) ?? "" }
+
+test "the folder of a file is found in this system's way of writing" {
+    assert home_of("C:/film/a.json") == "C:/film" && home_of("a.json") == ""
+    if std.path.host_flavor() == std.path.PathFlavor.Windows { assert home_of("C:\\film\\a.json") == "C:\\film" }
+}
+
+struct Made { says: str, film: Film, story: Story }
+
+/// Keep the story beside its film, to be changed later, and say where.
+fn Made.keep(m: Made, out: str, replace: bool) -> str needs { std.sys.Fs } {
+    let path = "${out[..out.len() - 4]}.story.json"
+    if !replace && (std.sys.Fs.exists(path) ?? false) { return "its story is not kept, for $path is there already\n" }
+    let text = std.json.encode(m.story)
+    if (try std.sys.Fs.write(path, std.bytes.of_str(std.json.format_pretty(text) ?? text.clone()))).is_ok() { "its story: $path\n" } else { "" }
+}
+
+/// Render a story to `out` and say what was made.
+fn make(text: str, home: str, out: str, draft: bool, replace: bool, card: bool) -> Made needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, ovid.Card } fails { Wrong } {
+    if !out.ends_with(".mp4") { fail Wrong { why: "the film is written to a path that ends in .mp4, not ${out}" } }
+    if !replace && (std.sys.Fs.exists(out) ?? false) { fail Wrong { why: "${out} is there already: name another file, or say \"replace\" if it may go" } }
+    let (film, sound, story) = tell(text, home)?
+    let s = film.spec
+    if draft {
+        s.moments = 1
+        s.quality = 28
+        s.fps = 30
+    }
+    let began = std.perf.now_ns()
+    let (file, by_card) = if card { ovid.render_on(film, s, sound) } else { provide { ovid.Card.Absent } { ovid.render_on(film, s, sound) } }
+    let took = (std.perf.now_ns() - began).to_f64() / 1.0e9
+    if home_of(out) != "" && (try std.sys.Fs.make_dir_all(home_of(out))).is_err() { fail Wrong { why: "cannot make the folder ${home_of(out)}" } }
+    if (try std.sys.Fs.write(out, file)).is_err() { fail Wrong { why: "cannot write ${out}" } }
+    let says = "${out}: ${tenth(file.len().to_f32() / 1.0e6)} MB, rendered in ${tenth(took.to_f32())} s ${if by_card { "with the graphics card" } else { "by the processor" }}${if draft { ", a draft" } else { "" }}\n${film.told()}"
+    Made { says, film, story }
+}

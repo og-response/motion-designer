@@ -1,0 +1,8 @@
+Package {
+    name: "ovid_chip"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["ovid_*"] }
+    deps: [
+        Dep { name: "ovid" }
+    ]
+}

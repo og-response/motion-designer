@@ -1,0 +1,125 @@
+/// Text from TrueType outlines: each letter is a shape, so it can be as
+/// large as the frame, turn, draw itself or fly apart.
+namespace ovid
+
+/// A font file, read by Ovel's parser. Fonts with TrueType outlines only.
+pub struct Font { face: ovel.ttf.Face }
+
+pub fn Font.parse(move data: Vec<u8>) -> Option<Font> {
+    let .Some(face) = ovel.ttf.Face.parse(move data) else { return .None }
+    .Some(Font { face })
+}
+
+/// A letter in a line of text: which one, and where its pen starts and ends.
+@derive(Copy)
+pub struct Letter { code: u32, glyph: u32, x: f32, wide: f32 }
+
+/// Lay a line of text out from x = 0, with `gap` more between letters (in
+/// parts of the size). A film moves the letters from there as it likes.
+pub fn Font.letters(f: Font, s: str, size: f32, gap: f32) -> Vec<Letter> {
+    let out = Vec.new<Letter>()
+    let k = size / f.face.upem.to_f32()
+    let x: f32 = 0.0
+    let last: u32 = 0
+    for code in s.chars() {
+        let glyph = f.face.glyph_id(code)
+        if !out.is_empty() { x = x + f.face.kerning(last, glyph).to_f32() * k + gap * size }
+        let wide = f.face.advance(glyph).to_f32() * k
+        out.push(Letter { code, glyph, x, wide })
+        x = x + wide
+        last = glyph
+    }
+    out
+}
+
+/// How wide a line of text is.
+pub fn Font.width(f: Font, s: str, size: f32, gap: f32) -> f32 {
+    let l = f.letters(s, size, gap)
+    if l.is_empty() { 0.0 } else { l[l.len() - 1].x + l[l.len() - 1].wide }
+}
+
+/// How high capitals are, in parts of the size.
+pub fn Font.caps(f: Font) -> f32 {
+    let (_x0, _y0, _x1, y1) = f.face.bounds(f.face.glyph_id(72))
+    y1.to_f32() / f.face.upem.to_f32()
+}
+
+/// Add one letter's outline to `p`, its pen at (x, y) on the baseline.
+pub fn Font.add_letter(f: Font, glyph: u32, x: f32, y: f32, size: f32, mut o: ovel.ttf.Outline, mut p: Path) {
+    o.clear()
+    f.face.outline(glyph, mut o)
+    let k = size / f.face.upem.to_f32()
+    let from: u64 = 0
+    for e in o.ends {
+        let end = e.to_u64()
+        if end > from + 1 { contour(o.pts[from..end], x, y, k, mut p) }
+        from = end
+    }
+}
+
+/// One closed piece of an outline: curves through the points off the line,
+/// and half-way between two of them a point that is on it.
+fn contour(pts: [ovel.ttf.Pt], x: f32, y: f32, k: f32, mut p: Path) {
+    let n = pts.len()
+    let s: u64 = 0
+    while s < n && !pts[s].on { s += 1 }
+    let (fx, fy) = if s < n { (pts[s].x, pts[s].y) } else { ((pts[0].x + pts[1].x) / 2.0, (pts[0].y + pts[1].y) / 2.0) }
+    if s == n { s = 0 }
+    p.move_to(x + fx * k, y - fy * k)
+    let bent = false
+    let cx: f32 = 0.0
+    let cy: f32 = 0.0
+    for i in 1..n + 1 {
+        let q = pts[(s + i) % n]
+        if q.on {
+            if bent { p.quad_to(x + cx * k, y - cy * k, x + q.x * k, y - q.y * k) } else { p.line_to(x + q.x * k, y - q.y * k) }
+            bent = false
+        } else {
+            if bent { p.quad_to(x + cx * k, y - cy * k, x + (cx + q.x) / 2.0 * k, y - (cy + q.y) / 2.0 * k) }
+            cx = q.x
+            cy = q.y
+            bent = true
+        }
+    }
+    if bent { p.quad_to(x + cx * k, y - cy * k, x + fx * k, y - fy * k) }
+    p.close()
+}
+
+/// A line of text as one shape, its baseline at `y`.
+pub fn Font.shape(f: Font, s: str, x: f32, y: f32, size: f32, gap: f32) -> Path {
+    let p = Path.new()
+    let o = ovel.ttf.Outline.new()
+    for l in f.letters(s, size, gap) { f.add_letter(l.glyph, x + l.x, y, size, mut o, mut p) }
+    p
+}
+
+/// How a line of text is set.
+@derive(Copy)
+pub struct Type {
+    size: f32
+    align: Align = Align.Left
+    /// More room between letters, in parts of the size.
+    gap: f32 = 0.0
+}
+
+/// Draw a line of text with its baseline at `y`.
+pub fn Canvas.text(mut c: Canvas, f: Font, s: str, x: f32, y: f32, t: Type, paint: Paint) {
+    if c.stage == Stage.Again { return }
+    let left = match t.align {
+        .Left => x
+        .Center => x - f.width(s, t.size, t.gap) / 2.0
+        .Right => x - f.width(s, t.size, t.gap)
+    }
+    let p = f.shape(s, left, y, t.size, t.gap)
+    c.fill(p, paint)
+}
+
+/// Draw one letter with its pen at (x, y).
+pub fn Canvas.letter(mut c: Canvas, f: Font, glyph: u32, x: f32, y: f32, size: f32, paint: Paint) {
+    if c.stage == Stage.Again { return }
+    let p = std.mem.replace(mut c.shape, Path.new())
+    p.clear()
+    f.add_letter(glyph, x, y, size, mut c.glyph, mut p)
+    c.fill(p, paint)
+    c.shape = p
+}

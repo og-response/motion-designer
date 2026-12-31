@@ -1,0 +1,49 @@
+/// Bytes as text and back: for the files inside the program and for pictures in
+/// an answer to a client.
+namespace ovid_studio
+
+const DIGITS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+fn to_base64(d: [u8]) -> str {
+    let out = std.text.with_capacity((d.len() + 2) / 3 * 4)
+    let i: u64 = 0
+    while i < d.len() {
+        let left = d.len() - i
+        let v = (d[i].to_u32() << 16) | (if left > 1 { d[i + 1].to_u32() << 8 } else { 0u32 }) | (if left > 2 { d[i + 2].to_u32() } else { 0u32 })
+        out.push_byte(DIGITS.byte(((v >> 18) & 63).to_u64()) & 127)
+        out.push_byte(DIGITS.byte(((v >> 12) & 63).to_u64()) & 127)
+        out.push_byte(if left > 1 { DIGITS.byte(((v >> 6) & 63).to_u64()) & 127 } else { 61u8 })
+        out.push_byte(if left > 2 { DIGITS.byte((v & 63).to_u64()) & 127 } else { 61u8 })
+        i += 3
+    }
+    out
+}
+
+fn from_base64(s: str) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(s.len() / 4 * 3)
+    let v: u32 = 0
+    let have: u32 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d = if b >= 65 && b <= 90 { b - 65 } else if b >= 97 && b <= 122 { b - 71 } else if b >= 48 && b <= 57 { b + 4 } else if b == 43 { 62u8 } else if b == 47 { 63u8 } else { break }
+        v = ((v & 0x3FFFF) << 6) | d.to_u32()
+        have += 6
+        if have >= 8 {
+            have -= 8
+            out.push(((v >> have) & 255).to_u8())
+        }
+    }
+    out
+}
+
+test "base64 there and back" {
+    assert to_base64("Ovid") == "T3ZpZA=="
+    assert to_base64("films") == "ZmlsbXM="
+    for n in 0u64..7 {
+        let d = Vec.new<u8>()
+        for i in 0..n { d.push((i * 91 + 200 & 255).to_u8()) }
+        let back = from_base64(to_base64(d))
+        assert back.len() == n
+        for i in 0..n { assert back[i] == d[i] }
+    }
+}

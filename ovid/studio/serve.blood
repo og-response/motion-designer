@@ -1,0 +1,116 @@
+/// The Model Context Protocol on stdin and stdout: one JSON message a line.
+/// Nothing else may be written to stdout.
+namespace ovid_studio
+
+const VERSION: str = "2025-06-18"
+
+fn serve() needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.tasks.Tasks, ovid.Card } fails { std.sys.IoError } {
+    let room = std.bytes.Bytes.new()
+    loop {
+        let from: u64 = 0
+        for i in 0..room.len() {
+            if room.byte(i) != 10 { continue }
+            let line = std.text.from_utf8_lossy(room.view_of()[from..i])
+            from = i + 1
+            if line.trim() == "" { continue }
+            let reply = answer(line)
+            if reply != "" { std.sys.Stdio.write_out("$reply\n")? }
+        }
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(room.view_of()[from..])
+        room = rest
+        if std.sys.Stdio.read_in(mut room)? == 0 { return }
+    }
+}
+
+/// The reply to one message, or "" for a note that wants none.
+fn answer(line: str) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, ovid.Card } {
+    let c = std.json.Cursor.new(line)
+    let id = raw_of(c, "id") ?? ""
+    let method = c.str_or("method", "") ?? ""
+    if method == "" && id == "" { return "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"not a JSON message\"}}" }
+    if id == "" || method == "" { return "" }
+    let body = if method == "initialize" { welcome(c) }
+        else if method == "ping" { "{}" }
+        else if method == "tools/list" { "{\"tools\":${std.text.from_utf8_lossy(from_base64(TOOLS)).trim()}}" }
+        else if method == "tools/call" {
+            try { call(c)? } catch {
+                Wrong { why } => "{\"content\":[${said(why)}],\"isError\":true}"
+                std.json.Bad { .. } => "{\"content\":[${said("the arguments cannot be read")}],\"isError\":true}"
+            }
+        } else { return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"there is no such method\"}}" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$body}"
+}
+
+/// A field as it is written, or "" without it.
+fn raw_of(c: std.json.Cursor, key: str) -> str fails { std.json.Bad } {
+    match c.opt_field(key)? {
+        .Some(v) => std.text.from_utf8_lossy(v.raw()?)
+        .None => ""
+    }
+}
+
+fn welcome(c: std.json.Cursor) -> str {
+    let wants = try { match c.opt_field("params")? { .Some(p) => p.str_or("protocolVersion", VERSION)?, .None => VERSION.clone() } } catch { std.json.Bad { .. } => VERSION.clone() }
+    "{\"protocolVersion\":${std.json.encode(wants)},\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"ovid\",\"version\":\"0.1.0\"},\"instructions\":${std.json.encode("Ovid makes finished videos on the beats of a track, on this machine. For a promo, a release or an announcement call ovid_film once: a name, a claim, a few facts, pictures. It needs no guide and shows what came out. For any other film, or to change one shot by shot: ovid_guide once, then ovid_look at the story and ovid_make.")}}"
+}
+
+/// An object as it is written, but for some of its fields.
+fn without(c: std.json.Cursor, names: [str]) -> str fails { std.json.Bad } {
+    let out = "{"
+    let rest = c
+    while rest.next_field()? is .Some(f) {
+        let skip = false
+        for n in names { if f.key_eq(n) { skip = true } }
+        if skip { continue }
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(f.key_str()?)}:${std.text.from_utf8_lossy(f.value.raw()?)}")
+    }
+    out.push("}")
+    out
+}
+
+fn said(text: str) -> str { "{\"type\":\"text\",\"text\":${std.json.encode(text)}}" }
+
+fn call(c: std.json.Cursor) -> str needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks, ovid.Card } fails { Wrong, std.json.Bad } {
+    let p = c.field("params")?
+    let name = p.str_or("name", "")?
+    let args = raw_of(p, "arguments")?
+    let a = std.json.Cursor.new(if args == "" { "{}" } else { args })
+    if name == "ovid_guide" { return "{\"content\":[${said(std.text.from_utf8_lossy(from_base64(GUIDE)))}]}" }
+    if name == "ovid_listen" { return "{\"content\":[${said(heard_in(a.str_or("music", "")?)?)}]}" }
+    if name == "ovid_film" {
+        // All but where it goes is the brief.
+        let out = a.str_or("out", "")?
+        let replace = a.bool_or("replace", false)?
+        let made = make(without(a, ["out", "draft", "replace"])?, "", out, a.bool_or("draft", false)?, replace, true)?
+        let (png, says) = made.film.look_over()
+        return "{\"content\":[{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"${to_base64(png)}\"},${said("${made.says}${made.keep(out, replace)}$says")}]}"
+    }
+    if name != "ovid_look" && name != "ovid_make" { fail Wrong { why: "there is no tool \"${name}\"" } }
+    let path = a.str_or("file", "")?
+    let story = if path != "" { text_of(path)? } else { raw_of(a, "story")? }
+    if story == "" { fail Wrong { why: "give the \"story\" itself or the \"file\" it is in" } }
+    let home = home_of(path)
+    if name == "ovid_look" {
+        let (film, _, _) = tell(story, home)?
+        let (png, says) = film.look_over()
+        return "{\"content\":[{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"${to_base64(png)}\"},${said("${film.told()}$says")}]}"
+    }
+    let out = a.str_or("out", "")?
+    let replace = a.bool_or("replace", false)?
+    let made = make(story, home, out, a.bool_or("draft", false)?, replace, true)?
+    "{\"content\":[${said("${made.says}${if path == "" { made.keep(out, replace) } else { "" }}")}]}"
+}
+
+test "the server greets, lists its tools and refuses what it does not know" {
+    provide { std.sys.Fs.Empty, std.sys.Process.Test, std.tasks.Tasks.Deterministic, ovid.Card.Absent } {
+        let hello = answer("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}")
+        assert hello.contains("\"id\":1") && hello.contains("\"protocolVersion\":\"2024-11-05\"")
+        assert answer("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == ""
+        let tools = answer("{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"tools/list\"}")
+        assert tools.contains("ovid_make") && tools.contains("\"id\":\"a\"") && !tools.contains("\n")
+        assert answer("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"nothing\"}").contains("-32601")
+        assert answer("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"ovid_make\",\"arguments\":{}}}").contains("\"isError\":true")
+    }
+}

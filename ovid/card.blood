@@ -1,0 +1,253 @@
+/// Films by a graphics card, which draws, finishes and encodes: the processor
+/// only has the film say what is where, and hands that over as a `Sheet`.
+namespace ovid
+
+/// Such a card. It is asked for one film at a time, and never has to succeed:
+/// whatever it cannot do, the processor can. It has `SIDES` encoders that work
+/// side by side, and `places` rooms for each, where a frame stays from when it
+/// is drawn until it is encoded. An encoder takes the frames of its rooms in
+/// their order, and gives them back in it.
+pub service Card {
+    /// Get ready for frames of this size, and give a number to call it by.
+    fn open(w: u64, h: u64, fps: u64, quality: i32, places: u64) -> Option<u64>
+    /// The film's sequence and picture parameter sets.
+    fn head(card: u64) -> Option<(Vec<u8>, Vec<u8>)>
+    /// Keep words for as long as the card is open, and say where.
+    fn keep(card: u64, words: [u32]) -> Option<u64>
+    /// Whether it can begin with another frame at once.
+    fn idle(card: u64) -> bool
+    /// Begin to draw and finish a frame in a room.
+    fn draw(card: u64, room: u64, s: Sheet) -> bool
+    /// Whether that is done.
+    fn drawn(card: u64, room: u64) -> bool
+    /// Encode what a room holds; a group's first frame becomes a keyframe.
+    fn put(card: u64, room: u64, first: bool) -> bool
+    /// What was made of it, as one unit.
+    fn get(card: u64, room: u64) -> Option<Vec<u8>>
+    fn close(card: u64)
+}
+
+/// No such card.
+pub layer Card.Absent: Card {
+    fn open(w: u64, h: u64, fps: u64, quality: i32, places: u64) -> Option<u64> { .None }
+    fn head(card: u64) -> Option<(Vec<u8>, Vec<u8>)> { .None }
+    fn keep(card: u64, words: [u32]) -> Option<u64> { .None }
+    fn idle(card: u64) -> bool { false }
+    fn draw(card: u64, room: u64, s: Sheet) -> bool { false }
+    fn drawn(card: u64, room: u64) -> bool { false }
+    fn put(card: u64, room: u64, first: bool) -> bool { false }
+    fn get(card: u64, room: u64) -> Option<Vec<u8>> { .None }
+    fn close(card: u64) {}
+}
+
+pub const SIDES: u64 = 2
+/// The most frames inside each encoder at a time.
+pub const DEEP: u64 = 6
+
+/// Rooms for each encoder. The more, the more of a fast shot is drawn while a
+/// slow one is encoded; but all of them have to fit on the card.
+fn places_of(s: Spec) -> u64 { std.num.clamp(400000000 / (s.w * s.h * 3 / 2) / SIDES, 12, 64) }
+
+/// A frame on its way through the card: its number in the film, its room, and
+/// whether a group begins with it.
+@derive(Copy)
+struct Turn { n: u64, room: u64, first: bool }
+
+/// All frames in the order the card gets them. The groups are dealt out to the
+/// encoders in turn, and each encoder goes through its own.
+fn turns(s: Spec, places: u64) -> Vec<Turn> {
+    let (total, size) = (s.frames(), s.group())
+    let out = Vec.with_capacity<Turn>(total)
+    let i: u64 = 0
+    while out.len() < total {
+        let (side, k) = (i % SIDES, i / SIDES)
+        let n = (k / size * SIDES + side) * size + k % size
+        if n < total { out.push(Turn { n, room: side * places + k % places, first: k % size == 0 }) }
+        i += 1
+    }
+    out
+}
+
+/// A frame in words, and its place in the order.
+struct Told { i: u64, sheet: Sheet }
+
+/// Put frame after frame into words, wherever there is a sheet for one. The
+/// sheet comes first and the place second, so the lowest place always has one.
+fn tell_on<F: Film>(f: F, s: Spec, order: [Turn], next: std.sync.Atomic<u64>, spare: std.sync.Channel<Sheet>, done: std.sync.Channel<Told>) {
+    let c = Canvas.for_card(s.w, s.h)
+    let blur = Blur.new()
+    while true {
+        let sheet = try { spare.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+        let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
+        if i >= order.len() { break }
+        let n = order[i].n
+        blur.sheet(f, s, n, mut c)
+        blur.write(Film.look(f, s.time(n)), s, n, mut sheet)
+        std.mem.swap(mut sheet.fresh, mut c.fresh)
+        if done.try_send(Told { i, sheet: move sheet }) is .Err(_) { break }
+    }
+}
+
+/// Lead the frames through the card in their order and collect what it makes
+/// of them. None if it is not there or gives up.
+fn feed(s: Spec, order: [Turn], places: u64, spare: std.sync.Channel<Sheet>, done: std.sync.Channel<Told>, sheets: u64) -> Option<ovid.mp4.Movie> needs { Card } {
+    let .Some(card) = Card.open(s.w, s.h, s.fps, s.quality, places) else { return .None }
+    defer Card.close(card)
+    let .Some((sps, pps)) = Card.head(card) else { return .None }
+    let grain = noise(NOISY + s.w)
+    let words = Vec.filled<u32>(grain.len(), 0u32)
+    put_bits(grain, mut words)
+    let .Some(grains) = Card.keep(card, words) else { return .None }
+    let book = Vec.new<(u64, u64)>()
+    let early: Vec<Option<Sheet>> = [.None for _i in 0..sheets]
+    let groups = [Vec.new<Vec<u8>>() for _i in 0..(order.len() + s.group() - 1) / s.group()]
+    let busy = Vec.filled<bool>(places * SIDES, false)
+    // How many frames are begun, in an encoder, and out again.
+    let (begun, went, came) = (0u64, 0u64, 0u64)
+    let inside: [u64; 2] = [0; 2]
+    while came < order.len() {
+        // Drawing comes first, then encoding: neither should ever stand still.
+        if begun < order.len() && !busy[order[begun].room] && Card.idle(card) {
+            // Nothing else to do but wait for the film.
+            let must = came == begun
+            while early[begun % sheets] is .None {
+                let next: Option<Told> = if must { try { Option.Some(done.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } } else { match done.try_recv() { .Ok(x) => Option.Some(x), .Err(_) => .None } }
+                let .Some(told) = move next else { break }
+                let Told { i, sheet } = move told
+                early[i % sheets] = .Some(move sheet)
+            }
+            if std.mem.replace(mut early[begun % sheets], .None) is .Some(sheet) {
+                for i in sheet.fresh {
+                    let have = false
+                    for (id, _) in book { if id == i.id { have = true } }
+                    if have { continue }
+                    let .Some(at) = Card.keep(card, i.px) else { return .None }
+                    book.push((i.id, at))
+                }
+                sheet.fresh.clear()
+                sheet.settle(grains, book)
+                if !Card.draw(card, order[begun].room, sheet) { return .None }
+                busy[order[begun].room] = true
+                let _ = spare.try_send(move sheet)
+                begun += 1
+                continue
+            }
+            if must { return .None }
+        }
+        if went < begun && inside[order[went].room / places] < DEEP && (went == came || Card.drawn(card, order[went].room)) {
+            if !Card.put(card, order[went].room, order[went].first) { return .None }
+            inside[order[went].room / places] += 1
+            went += 1
+            continue
+        }
+        let .Some(unit) = Card.get(card, order[came].room) else { return .None }
+        groups[order[came].n / s.group()].push(move unit)
+        busy[order[came].room] = false
+        inside[order[came].room / places] -= 1
+        came += 1
+    }
+    .Some(ovid.mp4.Movie { w: s.w, h: s.h, fps_num: s.fps, fps_den: 1, sps, pps, groups, sound: .None })
+}
+
+fn by_card<F: Film + std.Shareable>(f: F, s: Spec) -> Option<ovid.mp4.Movie> needs { Card, std.tasks.Tasks } {
+    let width = std.tasks.Tasks.width()
+    // One being written by each worker, and as many again to wait their turn.
+    let sheets = width * 2
+    let spare = std.sync.Channel.new<Sheet>(0)
+    let done = std.sync.Channel.new<Told>(0)
+    for _i in 0..sheets { let _ = spare.try_send(Sheet.new()) }
+    let next = std.sync.Atomic.new(0u64)
+    let places = places_of(s)
+    let order = turns(s, places)
+    let movie: Option<ovid.mp4.Movie> = .None
+    scope {
+        let hands = fork { std.tasks.for_n_unordered(width, width, { _i => tell_on(f, s, order, next, spare, done) }) }
+        movie = feed(s, order, places, spare, done, sheets)
+        spare.close()
+        std.tasks.Task.join_ok(move hands)
+    }
+    std.sync.Channel.release(move spare)
+    std.sync.Channel.release(move done)
+    let _ = std.sync.Atomic.into_inner(move next)
+    move movie
+}
+
+fn heard(sound: Option<Mix>) -> Option<ovid.mp4.Sound> needs { std.tasks.Tasks } {
+    match sound {
+        .Some(m) => .Some(m.encode())
+        .None => .None
+    }
+}
+
+/// The film as an MP4 file, by the card if there is one that can, or else by
+/// the processor; and whether the card did it. Its sound is encoded meanwhile.
+/// `quality` means the same picture either way, but the card's file depends on
+/// the card.
+pub fn render_on<F: Film + std.Shareable>(f: F, s: Spec, sound: Option<Mix>) -> (Vec<u8>, bool) needs { Card, std.tasks.Tasks } requires s.w % 2 == 0 && s.h % 2 == 0 && s.w >= 16 && s.h >= 16 {
+    let track: Option<ovid.mp4.Sound> = .None
+    let made: Option<ovid.mp4.Movie> = .None
+    scope {
+        let ears = fork { heard(sound) }
+        made = by_card(f, s)
+        track = std.tasks.Task.join_ok(move ears)
+    }
+    let carded = made is .Some(_)
+    let movie = match move made {
+        .Some(m) => m
+        .None => by_processor(f, s)
+    }
+    movie.sound = move track
+    (ovid.mp4.write(movie), carded)
+}
+
+/// A card with Ovid's own encoders in it, for tests. It knows the film, and
+/// breaks at picture `last`.
+struct Inside { film: Slide, sides: Vec<ovid.h264.Encoder>, count: u64, last: u64, rooms: Vec<ovid.h264.Picture>, out: Vec<Vec<u8>> }
+
+layer Card.Trial(inside: view std.sync.Mutex<Inside>): Card {
+    fn open(w: u64, h: u64, fps: u64, quality: i32, places: u64) -> Option<u64> {
+        inside.with({ mut i =>
+            i.rooms = [ovid.h264.Picture.new(w, h) for _k in 0..places * SIDES]
+            i.out = [Vec.new<u8>() for _k in 0..places * SIDES]
+        })
+        .Some(1)
+    }
+    fn head(card: u64) -> Option<(Vec<u8>, Vec<u8>)> { .Some((ovid.h264.sequence(96, 64, 30, 1), ovid.h264.picture())) }
+    fn keep(card: u64, words: [u32]) -> Option<u64> { .Some(1) }
+    fn idle(card: u64) -> bool { true }
+    fn drawn(card: u64, room: u64) -> bool { true }
+    fn draw(card: u64, room: u64, s: Sheet) -> bool {
+        inside.with({ mut i =>
+            let spec = Film.spec(i.film)
+            shoot(i.film, spec, s.words[NUMBER.to_u64()].to_u64(), mut Canvas.new(spec.w, spec.h), mut Blur.new(), mut i.rooms[room])
+        })
+        true
+    }
+    fn put(card: u64, room: u64, first: bool) -> bool {
+        inside.with({ mut i =>
+            let side = room / (i.rooms.len() / SIDES)
+            // Its group is even or odd, as its encoder is.
+            if first { let g = i.sides[side].group; i.sides[side].restart(g + SIDES) }
+            std.mem.swap(mut i.sides[side].src, mut i.rooms[room])
+            i.out[room] = i.sides[side].encode()
+            i.count += 1
+            i.count <= i.last
+        })
+    }
+    fn get(card: u64, room: u64) -> Option<Vec<u8>> { inside.with({ mut i => .Some(i.out[room].clone()) }) }
+    fn close(card: u64) {}
+}
+
+test "a film by a card is the same film, and a card that breaks leaves it to the processor" {
+    let f = Slide { speed: 40.0 }
+    let s = Film.spec(f)
+    let own = provide { std.tasks.PoolTasks } { render(f, .None) }
+    for last in [1000u64, 40, 0] {
+        let inside = std.sync.Mutex.new(Inside { film: f, sides: [ovid.h264.Encoder.new(s.w, s.h, s.quality, i) for i in 0..SIDES], count: 0, last, rooms: Vec.new<ovid.h264.Picture>(), out: Vec.new<Vec<u8>>() })
+        let (file, by_card) = provide { std.tasks.PoolTasks, Card.Trial(inside) } { render_on(f, s, .None) }
+        let _ = std.sync.Mutex.into_inner(move inside)
+        assert by_card == (last == 1000) && file == own
+    }
+    let (file, by_card) = provide { std.tasks.PoolTasks, Card.Absent } { render_on(f, s, .None) }
+    assert !by_card && file == own
+}

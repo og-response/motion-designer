@@ -1,0 +1,64 @@
+/// Bits, most significant first, as video and audio streams store them.
+namespace ovid.bits
+
+/// Bits wait in `acc` until there are 32 of them.
+pub struct Bits {
+    out: Vec<u8>
+    acc: u64
+    n: u64
+}
+
+pub fn Bits.new() -> Bits {
+    Bits { out: Vec.new<u8>(), acc: 0u64, n: 0u64 }
+}
+
+/// How many bits were put.
+pub fn Bits.count(b: Bits) -> u64 { b.out.len() * 8 + b.n }
+
+/// Append the low `n` bits of `v`, which has none above them; `n` is at most 32.
+@inline @overflow(wrap)
+pub fn Bits.put(mut b: Bits, v: u64, n: u64) {
+    b.acc = (b.acc << n) | v
+    b.n += n
+    if b.n >= 32 {
+        b.n -= 32
+        b.out.push_u32_be((b.acc >> b.n).to_u32())
+    }
+}
+
+/// An unsigned Exp-Golomb number, below 65535.
+@inline @overflow(wrap)
+pub fn Bits.ue(mut b: Bits, v: u64) {
+    let x = v + 1
+    let len = 64 - x.leading_zeros()
+    b.put(x, 2 * len - 1)
+}
+
+/// How long `ue` writes `v`.
+@inline @overflow(wrap)
+pub fn ue_len(v: u64) -> u64 {
+    2 * (64 - (v + 1).leading_zeros()) - 1
+}
+
+/// The unsigned number a signed one is sent as: 0, 1, -1, 2, -2 and so on.
+@inline @overflow(wrap)
+pub fn zigzag(v: i32) -> u64 {
+    if v > 0 { (2 * v - 1).to_u64() } else { (-2 * v).to_u64() }
+}
+
+@inline
+pub fn Bits.se(mut b: Bits, v: i32) { b.ue(zigzag(v)) }
+
+/// Fill the last byte with zeros and hand the bytes over.
+@overflow(wrap)
+pub fn Bits.finish(mut b: Bits) -> Vec<u8> {
+    let pad = (8 - b.n % 8) % 8
+    b.acc = b.acc << pad
+    b.n += pad
+    while b.n > 0 {
+        b.n -= 8
+        b.out.push((b.acc >> b.n).to_u8())
+    }
+    b.acc = 0
+    std.mem.take(mut b.out)
+}

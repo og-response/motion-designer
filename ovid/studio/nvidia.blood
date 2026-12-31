@@ -1,0 +1,399 @@
+/// The H.264 encoders of an NVIDIA card, through the driver's own library. The
+/// driver is looked for while the program runs, so the program also starts
+/// where there is none.
+namespace ovid_studio
+
+/// What Windows gives: libraries, and memory that the driver may keep.
+shareable extern service Win {
+    fn library(name: std.ffi.CStr, file: u64, flags: u32) -> u64 = "LoadLibraryExA"
+    fn entry(library: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn room(flags: u32, n: u64) -> u64 = "LocalAlloc"
+    fn free(at: u64) -> u64 = "LocalFree"
+    fn copy_in(to: u64, @ptr from: [u8], n: u64) -> u64 = "memcpy"
+    fn copy_words(to: u64, @ptr from: [u32], n: u64) -> u64 = "memcpy"
+    fn copy_out(@ptr mut to: [u8], from: u64, n: u64) -> u64 = "memcpy"
+}
+
+/// A call to an address the driver gave.
+shareable extern service Call {
+    @indirect fn one(at: u64, a: u64) -> i32
+    @indirect fn two(at: u64, a: u64, b: u64) -> i32
+    @indirect fn three(at: u64, a: u64, b: u64, c: u64) -> i32
+    @indirect fn four(at: u64, a: u64, b: u64, c: u64, d: u64) -> i32
+    @indirect fn five(at: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32
+    @indirect fn send_now(at: u64, to: u64, @ptr from: [u32], n: u64) -> i32
+    @indirect fn launch(at: u64, kernel: u64, x: u64, y: u64, z: u64, bx: u64, by: u64, bz: u64, shared: u64, stream: u64, given: u64, more: u64) -> i32
+}
+
+fn read8(at: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).read() }
+fn read4(at: u64) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).read() }
+fn write8(at: u64, v: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(v) }
+fn write4(at: u64, v: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(v) }
+
+/// The encoder's interface, version 11.0: drivers since 2020 know it.
+const INTERFACE: u32 = 11
+
+/// How each of its records begins: the interface, the record's own version,
+/// and for the ones that grew a mark.
+fn record(n: u32, grown: bool) -> u32 { INTERFACE | (n << 16) | (7u32 << 28) | if grown { 1u32 << 31 } else { 0u32 } }
+
+/// H.264, its High profile, and the driver's third preset of seven, as pairs
+/// of words.
+const H264: (u64, u64) = (0x4CA44E636BC82762, 0xBFF621F3501E85AA)
+const HIGH: (u64, u64) = (0x4B894F7AE7CBC309, 0x10E32BC937D52AAF)
+const PRESET: (u64, u64) = (0x441F3A0736850110, 0xF6911F637036D594)
+
+fn set_name(at: u64, name: (u64, u64)) needs { std.Unsafe } {
+    let (a, b) = name
+    write4(at, (a & 0xFFFFFFFF).to_u32())
+    write4(at + 4, (a >> 32).to_u32())
+    write4(at + 8, (b & 0xFFFFFFFF).to_u32())
+    write4(at + 12, (b >> 32).to_u32())
+}
+
+// Behind what there is to know of a card comes as much for each of its
+// encoders, and where that begins is the encoder's number. In it, from the
+// start: its session, how many pictures went in and how many came out, and the
+// places where it puts what it makes of them, which they use by turns.
+const PUT: u64 = 32
+const GOT: u64 = 40
+/// A stream of the card's that nothing goes through.
+const QUIET: u64 = 48
+const BITS: u64 = 64
+/// The addresses of the driver's calls.
+const CALLS: u64 = 1024
+/// Records for the driver, each in its own place, as it wants the unused parts
+/// to be zero.
+const SETUP: u64 = 4096
+const START: u64 = 12288
+const PICTURE: u64 = 16384
+const MAP: u64 = 24576
+const LOCK_OUT: u64 = 28672
+const HEAD: u64 = 32768
+const NAMES: u64 = 36864
+const MAKE: u64 = 40960
+const PART: u64 = 65536
+
+/// The encoders asked for. A large card has as many; on others they take turns.
+const SIDES: u64 = ovid.SIDES
+
+fn coder_of(card: u64, n: u64) -> u64 { card + PART * (n + 1) }
+
+/// The place of a call in the driver's list.
+@derive(Copy)
+enum Ask { Start, NewOut, DropOut, Encode, LockOut, UnlockOut, Head, Map, Unmap, End, Open, List, Unlist, Follow, Preset }
+
+fn Ask.at(a: Ask, coder: u64) -> u64 needs { std.Unsafe } {
+    let n: u64 = match a {
+        .Start => 11
+        .NewOut => 14
+        .DropOut => 15
+        .Encode => 16
+        .LockOut => 17
+        .UnlockOut => 18
+        .Head => 22
+        .Map => 25
+        .Unmap => 26
+        .End => 27
+        .Open => 29
+        .List => 30
+        .Unlist => 31
+        .Follow => 38
+        .Preset => 39
+    }
+    read8(coder + CALLS + 8 + n * 8)
+}
+
+/// Ask the open session for something about the record or thing at `what`.
+fn ask(coder: u64, a: Ask, what: u64) -> bool needs { Call, std.Unsafe } { Call.two(a.at(coder), read8(coder), what) == 0 }
+
+/// Look for libraries in the system's own folder only.
+const SYSTEM: u32 = 0x800
+
+/// A session with an encoder of the card.
+fn enter(card: u64, coder: u64) -> bool needs { Win, Call, std.Unsafe } {
+    let lib = Win.library(c"nvEncodeAPI64.dll", 0, SYSTEM)
+    if lib == 0 { return false }
+    let list = Win.entry(lib, c"NvEncodeAPICreateInstance")
+    if list == 0 { return false }
+    write4(coder + CALLS, record(2, false))
+    if Call.one(list, coder + CALLS) != 0 { return false }
+    let r = coder + MAKE
+    write4(r, record(1, false))
+    write4(r + 4, 1)
+    write8(r + 8, read8(card + CONTEXT))
+    write4(r + 24, INTERFACE)
+    Call.two(Ask.Open.at(coder), r, coder) == 0
+}
+
+/// Every picture at the same fineness, no picture out of its order, keyframes
+/// when they are asked for, one unit to a picture, BT.709 in studio range.
+fn configure(coder: u64, w: u64, h: u64, fps: u64, quality: i32) -> bool needs { Call, std.Unsafe } {
+    set_name(coder + NAMES, H264)
+    set_name(coder + NAMES + 16, PRESET)
+    let r = coder + SETUP
+    write4(r, record(4, true))
+    let c = r + 8
+    write4(c, record(7, true))
+    if Call.five(Ask.Preset.at(coder), read8(coder), coder + NAMES, coder + NAMES + 16, 1, r) != 0 { return false }
+    set_name(c + 4, HIGH)
+    write4(c + 20, 0xFFFFFFFF)
+    write4(c + 24, 1)
+    let rate = c + 40
+    write4(rate + 4, 0)
+    // Of pictures that follow others, then of keyframes, which the others are
+    // made from: as fine as ours, so that none can be seen to begin.
+    write4(rate + 8, std.num.clamp(quality + COARSER, 0, 51).to_u32())
+    write4(rate + 12, std.num.clamp(quality + COARSER, 0, 51).to_u32())
+    write4(rate + 16, std.num.clamp(quality, 0, 51).to_u32())
+    let v = c + 168
+    // The parameter sets go into the file's index, not into the stream.
+    write4(v, read4(v) | 0x80)
+    write4(v + 8, 0xFFFFFFFF)
+    write4(v + 64, 3)
+    write4(v + 68, 1)
+    let seen = v + 72
+    write4(seen + 8, 1)
+    write4(seen + 12, 5)
+    for k in 5u64..13 { write4(seen + k * 4, 1) }
+    let s = coder + START
+    write4(s, record(5, true))
+    set_name(s + 4, H264)
+    set_name(s + 20, PRESET)
+    for (at, value) in [(36u64, w), (40, h), (44, w), (48, h), (52, fps), (56, 1), (64, 1), (96, w), (100, h), (136, 1)] { write4(s + at, value.to_u32()) }
+    write8(s + 88, c)
+    ask(coder, .Start, s)
+}
+
+/// The card's encoder keeps more of a picture at the same number than Ovid's
+/// own does; so much coarser, it is still no worse.
+const COARSER: i32 = 2
+
+/// Get a room ready the first time it is used, and tell its encoder of the
+/// picture that will be there.
+fn furnish(card: u64, coder: u64, room: u64) -> bool needs { Call, std.Unsafe } {
+    if read8(room + LISTED) != 0 { return true }
+    if !space(card, room + FINAL, picture_of(card)) || Call.two(Cu.Event.at(card), room + FINISHED, 1) != 0 { return false }
+    let r = coder + MAKE + 4096
+    write4(r, record(3, false))
+    write4(r + 4, 1)
+    write4(r + 8, read4(card + WIDE))
+    write4(r + 12, read4(card + HIGH_UP))
+    write4(r + 16, read4(card + STEP))
+    write8(r + 24, read8(room + FINAL))
+    write4(r + 40, SIDE_BY_SIDE)
+    if !ask(coder, .List, r) { return false }
+    write8(room + LISTED, read8(r + 32))
+    true
+}
+
+/// Places for what comes out.
+fn lay_out(card: u64, coder: u64) -> bool needs { Call, std.Unsafe } {
+    // By itself it waits for all the card was told to do, even what comes after
+    // its picture. Of a stream of its own it need not.
+    let fine = Call.two(Cu.Stream.at(card), coder + QUIET, 0) == 0
+    if fine { let _ = Call.three(Ask.Follow.at(coder), read8(coder), coder + QUIET, coder + QUIET) }
+    for k in 0..ovid.DEEP {
+        let o = coder + MAKE + 8192
+        write4(o, record(1, false))
+        fine = fine && ask(coder, .NewOut, o)
+        write8(coder + BITS + k * 8, read8(o + 16))
+        write8(o + 16, 0)
+    }
+    fine
+}
+
+/// The encoder a room belongs to.
+fn coder_at(card: u64, room: u64) -> u64 needs { std.Unsafe } { coder_of(card, room / read8(card + PLACES)) }
+
+/// A plane of brightness, and below it blue and red by turns.
+const SIDE_BY_SIDE: u32 = 1
+
+/// Give back whatever there is of a card in use.
+fn leave(card: u64) needs { Win, Call, std.Unsafe } {
+    if read8(card + CONTEXT) != 0 {
+        let _ = Call.one(Cu.Current.at(card), read8(card + CONTEXT))
+        for n in 0..SIDES {
+            let coder = coder_of(card, n)
+            if read8(coder) == 0 { continue }
+            for k in 0..read8(card + PLACES) {
+                let room = room_of(card, n * read8(card + PLACES) + k)
+                if read8(room + MAPPED) != 0 { let _ = ask(coder, .Unmap, read8(room + MAPPED)) }
+                if read8(room + LISTED) != 0 { let _ = ask(coder, .Unlist, read8(room + LISTED)) }
+            }
+            for k in 0..ovid.DEEP { if read8(coder + BITS + k * 8) != 0 { let _ = ask(coder, .DropOut, read8(coder + BITS + k * 8)) } }
+            let _ = Call.one(Ask.End.at(coder), read8(coder))
+            give_back(card, .StreamEnd, coder + QUIET)
+        }
+        clear_away(card)
+        let _ = Call.one(Cu.Leave.at(card), read8(card + CONTEXT))
+    }
+    let _ = Win.free(card)
+}
+
+/// The units in a stream, which stand between marks of zeros and a one.
+fn units(b: [u8]) -> Vec<Vec<u8>> {
+    let out = Vec.new<Vec<u8>>()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i + 3 <= b.len() {
+        if b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1 {
+            if from > 0 { out.push(without_zeros(b[from..i])) }
+            from = i + 3
+            i += 3
+        } else { i += 1 }
+    }
+    if from > 0 { out.push(without_zeros(b[from..])) }
+    out
+}
+
+fn without_zeros(b: [u8]) -> Vec<u8> {
+    let n = b.len()
+    while n > 0 && b[n - 1] == 0 { n -= 1 }
+    b[..n].to_vec()
+}
+
+test "a stream falls into its units" {
+    let s: Vec<u8> = [0, 0, 0, 1, 0x67, 5, 0, 0, 0, 1, 0x68, 0, 7, 0, 0, 1, 0x65, 9]
+    let u = units(s)
+    assert u.len() == 3 && u[0] == [0x67u8, 5] && u[1] == [0x68u8, 0, 7] && u[2] == [0x65u8, 9]
+    assert units([1u8, 2, 3]).is_empty()
+}
+
+pub layer Nvidia: ovid.Card needs { Win, Call, std.Unsafe } {
+    fn open(w: u64, h: u64, fps: u64, quality: i32, places: u64) -> Option<u64> {
+        // The light goes line by line, and a block has so many threads.
+        if places * SIDES > MANY_ROOMS || (std.num.max(w, h) + 7) / 8 + 1 > LINE { return .None }
+        let card = Win.room(0x40, PART * (SIDES + 1))
+        if card == 0 { return .None }
+        write8(card + WIDE, w)
+        write8(card + HIGH_UP, h)
+        write8(card + STEP, (w + 255) / 256 * 256)
+        write8(card + PLACES, places)
+        let fine = wake(card) && teach(card)
+        for n in 0..SIDES {
+            let coder = coder_of(card, n)
+            fine = fine && enter(card, coder) && configure(coder, w, h, fps, quality) && lay_out(card, coder)
+        }
+        for k in 0..MANY_DESKS { fine = fine && set_up(card, desk_of(card, k)) }
+        if fine { return .Some(card) }
+        leave(card)
+        .None
+    }
+
+    fn head(card: u64) -> Option<(Vec<u8>, Vec<u8>)> {
+        let coder = coder_of(card, 0)
+        let r = coder + HEAD
+        write4(r, record(1, false))
+        write4(r + 4, 512)
+        let (size, text) = (coder + NAMES + 64, coder + NAMES + 128)
+        write8(r + 16, text)
+        write8(r + 24, size)
+        if !ask(coder, .Head, r) { return .None }
+        let n = read4(size).to_u64()
+        let b = Vec.filled<u8>(n, 0u8)
+        let _ = Win.copy_out(mut b, text, n)
+        let u = units(b)
+        if u.len() != 2 || u[0][0] & 31 != 7 || u[1][0] & 31 != 8 { return .None }
+        .Some((u[0].clone(), u[1].clone()))
+    }
+
+    fn keep(card: u64, words: [u32]) -> Option<u64> {
+        let n = read8(card + KEPT)
+        if n >= PIECES { return .None }
+        let at = card + KEEPING + n * 8
+        if !space(card, at, words.len() * 4) { return .None }
+        write8(card + KEPT, n + 1)
+        if Call.send_now(Cu.SendNow.at(card), read8(at), words, words.len() * 4) != 0 { return .None }
+        .Some(read8(at))
+    }
+
+    fn idle(card: u64) -> bool {
+        Call.one(Cu.Done.at(card), read8(desk_of(card, read8(card + BEGUN)) + FLOW)) == 0
+    }
+
+    fn draw(card: u64, room: u64, s: ovid.Sheet) -> bool {
+        let n = read8(card + BEGUN)
+        write8(card + BEGUN, n + 1)
+        furnish(card, coder_at(card, room), room_of(card, room)) && order(card, desk_of(card, n), room_of(card, room), s)
+    }
+
+    fn drawn(card: u64, room: u64) -> bool { Call.one(Cu.Reached.at(card), read8(room_of(card, room) + FINISHED)) == 0 }
+
+    fn put(card: u64, room: u64, first: bool) -> bool {
+        let (coder, at) = (coder_at(card, room), room_of(card, room))
+        if Call.one(Cu.WaitFor.at(card), read8(at + FINISHED)) != 0 { return false }
+        let m = coder + MAP
+        write4(m, record(4, false))
+        write8(m + 16, read8(at + LISTED))
+        if !ask(coder, .Map, m) { return false }
+        write8(at + MAPPED, read8(m + 24))
+        let n = read8(coder + PUT)
+        let r = coder + PICTURE
+        write4(r, record(4, true))
+        write4(r + 4, read4(card + WIDE))
+        write4(r + 8, read4(card + HIGH_UP))
+        write4(r + 12, read4(card + STEP))
+        write4(r + 16, if first { 2 } else { 0 })
+        write4(r + 20, n.to_u32())
+        write8(r + 24, n)
+        write8(r + 32, 1)
+        write8(r + 40, read8(at + MAPPED))
+        write8(r + 48, read8(coder + BITS + n % ovid.DEEP * 8))
+        write4(r + 64, SIDE_BY_SIDE)
+        write4(r + 68, 1)
+        write8(coder + PUT, n + 1)
+        ask(coder, .Encode, r)
+    }
+
+    fn get(card: u64, room: u64) -> Option<Vec<u8>> {
+        let (coder, at) = (coder_at(card, room), room_of(card, room))
+        let k = read8(coder + GOT)
+        write8(coder + GOT, k + 1)
+        let bits = read8(coder + BITS + k % ovid.DEEP * 8)
+        let l = coder + LOCK_OUT
+        write4(l, record(1, false))
+        write8(l + 8, bits)
+        if !ask(coder, .LockOut, l) { return .None }
+        let size = read4(l + 36).to_u64()
+        let b = Vec.filled<u8>(size, 0u8)
+        let _ = Win.copy_out(mut b, read8(l + 56), size)
+        if !ask(coder, .UnlockOut, bits) || !ask(coder, .Unmap, read8(at + MAPPED)) { return .None }
+        write8(at + MAPPED, 0)
+        // A picture is one unit behind one mark.
+        if size < 6 || b[0] != 0 || b[1] != 0 || b[2] != 0 || b[3] != 1 || (b[4] & 31 != 5 && b[4] & 31 != 1) { return .None }
+        .Some(b[4..].to_vec())
+    }
+
+    fn close(card: u64) { leave(card) }
+}
+
+/// Where the first box with this name in a file has its contents.
+priv fn after(file: [u8], name: str) -> u64 {
+    let n: [u8] = name
+    for i in 0..file.len() - 4 { if file[i] == n[0] && file[i + 1] == n[1] && file[i + 2] == n[2] && file[i + 3] == n[3] { return i + 4 } }
+    0
+}
+
+@derive(Copy)
+struct Drift { length: f32 }
+
+impl ovid.Film for Drift {
+    fn spec(f: Self) -> ovid.Spec { ovid.Spec { w: 320, h: 180, fps: 30, length: f.length, moments: 1 } }
+    fn draw(f: Self, mut c: ovid.Canvas, t: f32) -> () {
+        c.clear(ovid.gray(0.1))
+        c.fill(ovid.rect(t * 90.0, 40.0, 60.0, 60.0), ovid.flat(ovid.hex(0xFF8020)))
+    }
+}
+
+test "a card, if there is one, encodes films shorter and longer than its queue" {
+    for length in [0.1f32, 1.4] {
+        let f = Drift { length }
+        let s = ovid.Film.spec(f)
+        let (file, by_card) = provide { std.Unsafe, std.tasks.PoolTasks } { provide { Win, Call } { provide { Nvidia } { ovid.render_on(f, s, .None) } } }
+        let (sizes, coder) = (after(file, "stsz"), after(file, "avcC"))
+        // The file knows of every picture, and of the profile of who made it.
+        assert file[sizes + 11].to_u64() == s.frames()
+        assert file[coder + 1] == if by_card { 100u8 } else { 66u8 }
+    }
+}

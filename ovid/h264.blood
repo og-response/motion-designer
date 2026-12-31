@@ -1,0 +1,922 @@
+/// An H.264 encoder: Baseline profile, one group of pictures at a time. The
+/// first frame stands alone and each later one builds on the one before it.
+/// Groups share nothing, so a film's groups encode on as many cores as there are.
+///
+/// Flat colour, sharp edges and things that slide are what films made by
+/// code are full of: a block that did not change costs a bit or less, motion
+/// is followed to a quarter of a pixel, and edges go by 4x4 blocks.
+/// Written from ITU-T H.264 (08/2021).
+namespace ovid.h264
+
+/// What a coded block pattern is sent as, for blocks predicted inside the frame.
+const PATTERN_INTRA: [u8; 48] = [3, 29, 30, 17, 31, 18, 37, 8, 32, 38, 19, 9, 20, 10, 11, 2, 16, 33, 34, 21, 35, 22, 39, 4, 36, 40, 23, 5, 24, 6, 7, 1, 41, 42, 43, 25, 44, 26, 46, 12, 45, 47, 27, 13, 28, 14, 15, 0]
+/// The same for blocks predicted from another frame.
+const PATTERN_INTER: [u8; 48] = [0, 2, 3, 7, 4, 8, 17, 13, 5, 18, 9, 14, 10, 15, 16, 11, 1, 32, 33, 36, 34, 37, 44, 40, 35, 45, 38, 41, 39, 42, 43, 19, 6, 24, 25, 20, 26, 21, 46, 28, 27, 47, 22, 29, 23, 30, 31, 12]
+
+/// Where the sixteen 4x4 blocks of a macroblock sit, in coding order.
+const BX: [u8; 16] = [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3]
+const BY: [u8; 16] = [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3]
+
+const CHROMA_QP: [u8; 22] = [29, 30, 31, 32, 32, 33, 34, 34, 35, 35, 36, 36, 37, 37, 37, 38, 38, 38, 39, 39, 39, 39]
+
+/// The mode of a 4x4 block that has none of its own.
+const NO_MODE: u8 = 2
+
+pub fn chroma_qp(qp: i32) -> i32 {
+    if qp < 30 { qp } else { CHROMA_QP[(qp - 30).to_u64()].to_i32() }
+}
+
+/// One picture in 4:2:0: a full-size plane of brightness, two half-size ones of colour.
+pub struct Picture {
+    /// Bytes from one row to the next, a multiple of 16, and rows. The planes
+    /// have 16 bytes more, so that every row can be read 16 bytes at a time.
+    step: u64
+    rows: u64
+    y: Vec<u8>
+    u: Vec<u8>
+    v: Vec<u8>
+}
+
+pub fn Picture.new(w: u64, h: u64) -> Picture {
+    let step = (w + 15) / 16 * 16
+    let rows = (h + 15) / 16 * 16
+    Picture { step, rows, y: Vec.filled<u8>(step * rows + 16, 16u8), u: Vec.filled<u8>(step * rows / 4 + 16, 128u8), v: Vec.filled<u8>(step * rows / 4 + 16, 128u8) }
+}
+
+/// What one macroblock works in.
+struct Work {
+    /// Predictions, 16 and 8 to a row.
+    py: [u8; 256]
+    pu: [u8; 64]
+    pv: [u8; 64]
+    /// Another prediction, being tried.
+    ty: [u8; 256]
+    /// Levels in scan order: sixteen luma blocks in coding order, their DC,
+    /// two chroma DC blocks and eight chroma blocks.
+    luma: [i32; 256]
+    dc: [i32; 16]
+    cdc: [i32; 8]
+    chroma: [i32; 128]
+    /// Modes of the 4x4 blocks as they are sent: 8 for the expected one.
+    sent: [u8; 16]
+}
+
+pub struct Encoder {
+    w: u64
+    h: u64
+    /// Macroblocks across and down.
+    mw: u64
+    mh: u64
+    qy: ovid.block.Quant
+    qc: ovid.block.Quant
+    /// What a bit is worth, in differences between pixels.
+    lambda: i32
+    /// The picture to encode; the caller fills it before `encode`.
+    src: Picture
+    /// The one before it, to find what did not change.
+    old: Picture
+    /// The picture as a decoder will see it, and the one before.
+    rec: Picture
+    was: Picture
+    /// `was` between its pixels.
+    half: ovid.half.Halves
+    /// Nonzero levels in each 4x4 block, for the codes of the blocks after it.
+    ny: Vec<u8>
+    nu: Vec<u8>
+    nv: Vec<u8>
+    /// Prediction mode of each 4x4 block.
+    modes: Vec<u8>
+    /// Motion of each 8x8 block in quarter pixels, and whether it has any.
+    mx: Vec<i32>
+    my: Vec<i32>
+    moved: Vec<bool>
+    k: Work
+    b: ovid.bits.Bits
+    skipped: u64
+    frame: u64
+    group: u64
+}
+
+/// `qp` is how coarse the picture is, 0 to 51: 18 looks lossless, 28 is small.
+/// `group` is this group's number in the film.
+pub fn Encoder.new(w: u64, h: u64, qp: i32, group: u64) -> Encoder {
+    let mw = (w + 15) / 16
+    let mh = (h + 15) / 16
+    let worth = 0.92 * std.f64.pow(2.0, (qp - 12).to_f64() / 6.0)
+    Encoder {
+        w, h, mw, mh
+        qy: ovid.block.Quant.new(qp)
+        qc: ovid.block.Quant.new(chroma_qp(qp))
+        lambda: std.num.max(worth.to_i32(), 1)
+        src: Picture.new(w, h)
+        old: Picture.new(w, h)
+        rec: Picture.new(w, h)
+        was: Picture.new(w, h)
+        half: ovid.half.Halves.new(mw * 16, mh * 16)
+        ny: Vec.filled<u8>(mw * mh * 16, 0u8)
+        nu: Vec.filled<u8>(mw * mh * 4, 0u8)
+        nv: Vec.filled<u8>(mw * mh * 4, 0u8)
+        modes: Vec.filled<u8>(mw * mh * 16, NO_MODE)
+        mx: Vec.filled<i32>(mw * mh * 4, 0i32)
+        my: Vec.filled<i32>(mw * mh * 4, 0i32)
+        moved: Vec.filled<bool>(mw * mh * 4, false)
+        k: Work {
+            py: [0u8; 256], pu: [0u8; 64], pv: [0u8; 64], ty: [0u8; 256]
+            luma: [0i32; 256], dc: [0i32; 16], cdc: [0i32; 8], chroma: [0i32; 128], sent: [0u8; 16]
+        }
+        b: ovid.bits.Bits.new()
+        skipped: 0u64
+        frame: 0u64
+        group
+    }
+}
+
+/// Begin group `group`: the next picture is a keyframe that knows nothing of
+/// the ones before.
+pub fn Encoder.restart(mut e: Encoder, group: u64) {
+    e.frame = 0
+    e.group = group
+    for i in 0..e.ny.len() { e.ny[i] = 0; e.modes[i] = NO_MODE }
+    for i in 0..e.nu.len() { e.nu[i] = 0; e.nv[i] = 0; e.mx[i] = 0; e.my[i] = 0; e.moved[i] = false }
+}
+
+/// Encode the picture in `src` and return its NAL unit, without a length or
+/// start code. The first one of an encoder is a keyframe.
+pub fn Encoder.encode(mut e: Encoder) -> Vec<u8> {
+    let key = e.frame == 0
+    e.header(key)
+    e.half.reset()
+    e.skipped = 0
+    for my in 0..e.mh {
+        for mx in 0..e.mw { e.macroblock(mx, my, !key) }
+    }
+    if e.skipped > 0 { e.b.ue(e.skipped) }
+    e.b.put(1, 1)
+    let raw = e.b.finish()
+    std.mem.swap(mut e.rec, mut e.was)
+    std.mem.swap(mut e.src, mut e.old)
+    e.frame += 1
+    nal(if key { 0x65u8 } else { 0x61u8 }, raw)
+}
+
+/// The slice header.
+priv fn Encoder.header(mut e: Encoder, key: bool) {
+    e.b.ue(0)
+    e.b.ue(if key { 7u64 } else { 5u64 })
+    e.b.ue(0)
+    e.b.put(e.frame % 256, 8)
+    if key { e.b.ue(e.group % 2); e.b.put(0, 2) } else { e.b.put(0, 3) }
+    // The quantizer's distance from 26, then no smoothing across blocks.
+    e.b.se(e.qy.qp - 26)
+    e.b.ue(1)
+}
+
+/// Wrap a payload into a NAL unit: a header byte, and a 3 wherever two zeros
+/// would run into a byte that looks like the start of another unit.
+pub fn nal(head: u8, raw: [u8]) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(raw.len() + raw.len() / 64 + 8)
+    out.push(head)
+    let zeros: u64 = 0
+    let from: u64 = 0
+    for i in 0..raw.len() {
+        let c = raw[i]
+        if zeros >= 2 && c <= 3 {
+            out.push_bytes(raw[from..i])
+            out.push(3u8)
+            from = i
+            zeros = 0
+        }
+        zeros = if c == 0 { zeros + 1 } else { 0u64 }
+    }
+    out.push_bytes(raw[from..])
+    out
+}
+
+// ---- One macroblock ----
+
+priv fn Encoder.macroblock(mut e: Encoder, x: u64, y: u64, inter: bool) {
+    if inter && e.follow(x, y) { return }
+    let _ = e.inside(x, y, inter, std.i32.MAX)
+}
+
+/// Whether the source did not change here since the last frame.
+@overflow(wrap)
+priv fn Encoder.same(e: Encoder, x: u64, y: u64) -> bool {
+    let s = e.src.step
+    let at = y * 16 * s + x * 16
+    // One row mostly tells: grain is new in every frame.
+    if ovid.block.sad(e.src.y, at, s, e.old.y, at, s, 16, 1) != 0 || ovid.block.sad(e.src.y, at, s, e.old.y, at, s, 16, 16) != 0 { return false }
+    let c = y * 8 * (s / 2) + x * 8
+    ovid.block.sad(e.src.u, c, s / 2, e.old.u, c, s / 2, 8, 8) == 0 && ovid.block.sad(e.src.v, c, s / 2, e.old.v, c, s / 2, 8, 8) == 0
+}
+
+/// Motion of the 8x8 block at (bx, by), if it is in the frame and has any:
+/// (in the frame, moved, x, y).
+priv fn Encoder.motion_at(e: Encoder, bx: i64, by: i64) -> (bool, bool, i32, i32) {
+    if bx < 0 || by < 0 || bx >= (e.mw * 2).to_i64() || by >= (e.mh * 2).to_i64() { return (false, false, 0, 0) }
+    let i = by.to_u64() * e.mw * 2 + bx.to_u64()
+    if e.moved[i] { (true, true, e.mx[i], e.my[i]) } else { (true, false, 0, 0) }
+}
+
+/// The motion expected of a block, from its neighbours: the 8x8 block at
+/// (bx, by), `n` of them wide. `known` says the one above and to the right
+/// is already decoded.
+priv fn Encoder.expected(e: Encoder, bx: i64, by: i64, n: i64, known: bool) -> (i32, i32) {
+    let a = e.motion_at(bx - 1, by)
+    let b = e.motion_at(bx, by - 1)
+    let c = if known { e.motion_at(bx + n, by - 1) } else { (false, false, 0i32, 0i32) }
+    if !c.0 { c = e.motion_at(bx - 1, by - 1) }
+    if a.0 && !b.0 && !c.0 { return (a.2, a.3) }
+    let alone = if a.1 { !b.1 && !c.1 } else { b.1 != c.1 }
+    if alone {
+        return if a.1 { (a.2, a.3) } else if b.1 { (b.2, b.3) } else { (c.2, c.3) }
+    }
+    (middle(a.2, b.2, c.2), middle(a.3, b.3, c.3))
+}
+
+@inline
+fn middle(a: i32, b: i32, c: i32) -> i32 {
+    std.num.max(std.num.min(a, b), std.num.min(std.num.max(a, b), c))
+}
+
+/// The motion a skipped macroblock takes on.
+priv fn Encoder.skip_motion(e: Encoder, x: u64, y: u64) -> (i32, i32) {
+    let bx = x.to_i64() * 2
+    let by = y.to_i64() * 2
+    let a = e.motion_at(bx - 1, by)
+    let b = e.motion_at(bx, by - 1)
+    if !a.0 || !b.0 || (a.1 && a.2 == 0 && a.3 == 0) || (b.1 && b.2 == 0 && b.3 == 0) { return (0, 0) }
+    e.expected(bx, by, 2, true)
+}
+
+priv fn Encoder.set_motion(mut e: Encoder, x: u64, y: u64, q: u64, mx: i32, my: i32, moved: bool) {
+    let i = (y * 2 + q / 2) * e.mw * 2 + x * 2 + q % 2
+    e.mx[i] = mx
+    e.my[i] = my
+    e.moved[i] = moved
+}
+
+priv fn Encoder.set_modes(mut e: Encoder, x: u64, y: u64, mode: u8) {
+    for r in 0u64..4 {
+        let at = (y * 4 + r) * e.mw * 4 + x * 4
+        for c in 0u64..4 { e.modes[at + c] = mode }
+    }
+}
+
+priv fn Encoder.clear_counts(mut e: Encoder, x: u64, y: u64) {
+    for r in 0u64..4 {
+        let at = (y * 4 + r) * e.mw * 4 + x * 4
+        for c in 0u64..4 { e.ny[at + c] = 0u8 }
+    }
+    for r in 0u64..2 {
+        let at = (y * 2 + r) * e.mw * 2 + x * 2
+        for c in 0u64..2 { e.nu[at + c] = 0u8; e.nv[at + c] = 0u8 }
+    }
+}
+
+/// Predict all of a macroblock from the frame before, each quarter moved by
+/// its own motion (one motion for all with `one`).
+priv fn Encoder.move_all(mut e: Encoder, x: u64, y: u64, v: [(i32, i32); 4], one: bool) {
+    let s = e.was.step
+    let rows = e.was.rows
+    if one {
+        let (mx, my) = v[0]
+        e.move_luma(x * 16, y * 16, mx, my, 16, 0)
+        ovid.block.move_chroma(e.was.u, s / 2, rows / 2, x * 8, y * 8, mx, my, 8, 8, mut e.k.pu, 0)
+        ovid.block.move_chroma(e.was.v, s / 2, rows / 2, x * 8, y * 8, mx, my, 8, 8, mut e.k.pv, 0)
+        return
+    }
+    for q in 0u64..4 {
+        let (mx, my) = v[q]
+        let qx = q % 2
+        let qy = q / 2
+        e.move_luma(x * 16 + qx * 8, y * 16 + qy * 8, mx, my, 8, qy * 128 + qx * 8)
+        ovid.block.move_chroma(e.was.u, s / 2, rows / 2, x * 8 + qx * 4, y * 8 + qy * 4, mx, my, 4, 4, mut e.k.pu, qy * 32 + qx * 4)
+        ovid.block.move_chroma(e.was.v, s / 2, rows / 2, x * 8 + qx * 4, y * 8 + qy * 4, mx, my, 4, 4, mut e.k.pv, qy * 32 + qx * 4)
+    }
+}
+
+priv fn Encoder.move_luma(mut e: Encoder, x: u64, y: u64, mx: i32, my: i32, n: u64, to: u64) {
+    let part = (my & 3) * 4 + (mx & 3)
+    let ix = x.to_i64() + (mx >> 2).to_i64()
+    let iy = y.to_i64() + (my >> 2).to_i64()
+    if e.half.holds(ix, iy, n, part) {
+        let row = iy.to_u64()
+        if part != 0 { e.half.ready(e.was.y, row, row + n + 1) }
+        e.half.take(e.was.y, row * e.was.step + ix.to_u64(), part, n, mut e.k.py, to)
+    } else { ovid.block.move_luma(e.was.y, e.was.step, e.was.rows, x, y, mx, my, n, n, mut e.k.py, to) }
+}
+
+/// How well the block at (x, y) in pixels, `n` a side, fits the last frame
+/// moved by (mx, my), with what sending that motion costs.
+priv fn Encoder.fit(mut e: Encoder, x: u64, y: u64, n: u64, mx: i32, my: i32, want: (i32, i32)) -> i32 {
+    let s = e.src.step
+    let at = y * s + x
+    let bits = (ovid.bits.ue_len(ovid.bits.zigzag(mx - want.0)) + ovid.bits.ue_len(ovid.bits.zigzag(my - want.1))).to_i32()
+    let part = (my & 3) * 4 + (mx & 3)
+    let ix = x.to_i64() + (mx >> 2).to_i64()
+    let iy = y.to_i64() + (my >> 2).to_i64()
+    let d = if e.half.holds(ix, iy, n, part) {
+        let row = iy.to_u64()
+        if part != 0 { e.half.ready(e.was.y, row, row + n + 1) }
+        e.half.differ(e.was.y, e.src.y, at, row * s + ix.to_u64(), part, n)
+    } else {
+        ovid.block.move_luma(e.was.y, s, e.was.rows, x, y, mx, my, n, n, mut e.k.ty, 0)
+        ovid.block.sad(e.src.y, at, s, e.k.ty, 0, 16, n, n)
+    }
+    d + bits * e.lambda
+}
+
+/// Farthest a search goes, in quarter pixels.
+const REACH: i32 = 480
+
+/// Look for the motion of a block, starting from the best of `from`.
+priv fn Encoder.search(mut e: Encoder, x: u64, y: u64, n: u64, want: (i32, i32), from: [(i32, i32)]) -> (i32, i32, i32) {
+    let bx: i32 = 0
+    let by: i32 = 0
+    let best = e.fit(x, y, n, 0, 0, want)
+    let tried = (0i32, 0i32)
+    for (cx, cy) in from {
+        let rx = (cx + 2) >> 2 << 2
+        let ry = (cy + 2) >> 2 << 2
+        // Neighbours mostly agree.
+        if (rx, ry) == tried || (rx == bx && ry == by) { continue }
+        tried = (rx, ry)
+        if (rx != 0 || ry != 0) && rx.abs() < REACH && ry.abs() < REACH {
+            let c = e.fit(x, y, n, rx, ry, want)
+            if c < best { best = c; bx = rx; by = ry }
+        }
+    }
+    // Close enough that little is left to send.
+    let good = (n * n).to_i32() * e.qy.still.to_i32() / 16
+    if best <= good { return (best, bx, by) }
+    // Wide steps first when nothing nearby fits, then to the bottom one pixel
+    // at a time, then halves and quarters.
+    let step: i32 = if n == 16 && best > good * 20 { 64 } else { 4 }
+    while step >= 1 {
+        let tries: u64 = if step >= 8 { 2 } else if step == 4 { 12 } else { 1 }
+        while tries > 0 {
+            tries -= 1
+            let ox = bx
+            let oy = by
+            let side = [std.i32.MAX, std.i32.MAX, std.i32.MAX, std.i32.MAX]
+            for dir in 0u64..4 {
+                let nx = ox + [step, -step, 0i32, 0][dir]
+                let ny = oy + [0i32, 0, step, -step][dir]
+                if nx.abs() >= REACH || ny.abs() >= REACH { continue }
+                side[dir] = e.fit(x, y, n, nx, ny, want)
+                if side[dir] < best { best = side[dir]; bx = nx; by = ny }
+            }
+            if step != 4 {
+                // The corner between the two better sides.
+                let nx = ox + (if side[0] < side[1] { step } else { -step })
+                let ny = oy + (if side[2] < side[3] { step } else { -step })
+                if nx.abs() < REACH && ny.abs() < REACH {
+                    let c = e.fit(x, y, n, nx, ny, want)
+                    if c < best { best = c; bx = nx; by = ny }
+                }
+            }
+            if bx == ox && by == oy { break }
+        }
+        step = step >> 1
+    }
+    (best, bx, by)
+}
+
+/// Code a macroblock from the frame before, or on its own where that fits
+/// better. False when nothing was written.
+priv fn Encoder.follow(mut e: Encoder, x: u64, y: u64) -> bool {
+    let skip = e.skip_motion(x, y)
+    if e.same(x, y) {
+        // What the last frame shows is as good as it gets.
+        let still = [(0i32, 0i32); 4]
+        e.k.luma = [0i32; 256]
+        e.k.cdc = [0i32; 8]
+        e.k.chroma = [0i32; 128]
+        e.move_all(x, y, still, true)
+        e.keep(x, y)
+        e.send(x, y, still, true, 0, skip)
+        return true
+    }
+    // Moved as its neighbours were, often nothing is left that would be sent:
+    // grain is less than a step.
+    e.move_all(x, y, [skip; 4], true)
+    if e.nothing_left(x, y) {
+        e.keep(x, y)
+        e.send(x, y, [skip; 4], true, 0, skip)
+        return true
+    }
+    let px = x * 16
+    let py = y * 16
+    let bx = x.to_i64() * 2
+    let by = y.to_i64() * 2
+    let want = e.expected(bx, by, 2, true)
+    let a = e.motion_at(bx - 1, by)
+    let b = e.motion_at(bx, by - 1)
+    let c = e.motion_at(bx + 2, by - 1)
+    // Here and further on the motions are still those of the last frame.
+    let g = e.motion_at(bx, by)
+    let h = e.motion_at(bx + 2, by + 1)
+    let (cost, mx, my) = e.search(px, py, 16, want, [want, (a.2, a.3), (b.2, b.3), (c.2, c.3), (g.2, g.3), (h.2, h.3)])
+    // The motion of a skipped block costs nothing, so near enough is enough.
+    let free = e.fit(px, py, 16, skip.0, skip.1, skip) - 2 * e.lambda
+    if free <= cost + e.lambda { cost = free; mx = skip.0; my = skip.1 }
+    let v = [(mx, my); 4]
+    let one = true
+    if cost > 256 * 2 {
+        // Four quarters, each on its own way: an edge that slides over a still ground.
+        let sum = 9 * e.lambda
+        let w = v
+        for q in 0u64..4 {
+            if sum >= cost { break }
+            let (d, qx, qy) = e.search(px + q % 2 * 8, py + q / 2 * 8, 8, want, [(mx, my), want, if q > 0 { w[q - 1] } else { (a.2, a.3) }])
+            sum += d
+            w[q] = (qx, qy)
+        }
+        if sum < cost { cost = sum; v = w; one = false }
+        if v[0] == v[1] && v[1] == v[2] && v[2] == v[3] { one = true }
+    }
+    if cost > 256 * 5 && e.inside(x, y, true, cost) { return true }
+    e.move_all(x, y, v, one)
+    let pattern = e.differ(x, y)
+    e.send(x, y, v, one, pattern, skip)
+    true
+}
+
+/// Whether all that the prediction in `py`, `pu` and `pv` missed would be
+/// quantized to nothing.
+priv fn Encoder.nothing_left(e: Encoder, x: u64, y: u64) -> bool {
+    let s = e.src.step
+    let c = y * 8 * (s / 2) + x * 8
+    if ovid.block.sad(e.src.u, c, s / 2, e.k.pu, 0, 8, 8, 8).to_u32() > e.qc.still || ovid.block.sad(e.src.v, c, s / 2, e.k.pv, 0, 8, 8, 8).to_u32() > e.qc.still { return false }
+    let at = y * 16 * s + x * 16
+    let off = ovid.block.four_by_four(e.src.y, at, s, e.k.py)
+    // Far off in one block is enough to say no.
+    for v in off { if v > e.qy.still * 3 { return false } }
+    for i in 0u64..16 {
+        if off[i] <= e.qy.still { continue }
+        let d = [0i32; 16]
+        ovid.block.forward(e.src.y, at + i / 4 * 4 * s + i % 4 * 4, s, e.k.py, i / 4 * 64 + i % 4 * 4, 16, mut d)
+        if !ovid.block.nothing(e.qy, d) { return false }
+    }
+    true
+}
+
+/// The prediction is the picture: no difference is sent.
+priv fn Encoder.keep(mut e: Encoder, x: u64, y: u64) {
+    let s = e.rec.step
+    ovid.block.copy(e.k.py, 0, 16, mut e.rec.y, y * 16 * s + x * 16, s, 16, 16)
+    ovid.block.copy(e.k.pu, 0, 8, mut e.rec.u, y * 4 * s + x * 8, s / 2, 8, 8)
+    ovid.block.copy(e.k.pv, 0, 8, mut e.rec.v, y * 4 * s + x * 8, s / 2, 8, 8)
+    e.clear_counts(x, y)
+}
+
+/// Quantize what the prediction in `py`, `pu` and `pv` missed, and rebuild
+/// the picture as a decoder does. Returns the pattern of what is not zero.
+priv fn Encoder.differ(mut e: Encoder, x: u64, y: u64) -> u64 {
+    let s = e.src.step
+    let at = y * 16 * s + x * 16
+    let row = e.mw * 4
+    let pattern: u64 = 0
+    let off = ovid.block.four_by_four(e.src.y, at, s, e.k.py)
+    for q in 0u64..4 {
+        let sum: u64 = 0
+        let weight: u64 = 0
+        for i in q * 4..q * 4 + 4 {
+            let cx = BX[i].to_u64()
+            let cy = BY[i].to_u64()
+            if off[cy * 4 + cx] <= e.qy.still {
+                for k in i * 16..i * 16 + 16 { e.k.luma[k] = 0 }
+                e.ny[(y * 4 + cy) * row + x * 4 + cx] = 0u8
+                continue
+            }
+            let d = [0i32; 16]
+            ovid.block.forward(e.src.y, at + cy * 4 * s + cx * 4, s, e.k.py, cy * 64 + cx * 4, 16, mut d)
+            let n = ovid.block.quantize(e.qy, d, 0, 6, mut e.k.luma, i * 16)
+            e.ny[(y * 4 + cy) * row + x * 4 + cx] = n.to_u8()
+            sum += n
+            if n > 0 { for k in 0u64..16 { weight += ovid.block.size(e.k.luma[i * 16 + k]).to_u64() * (if k < 6 { 3u64 } else { 1u64 }) } }
+        }
+        // A lone small level far up the scan costs more bits than it is worth.
+        if sum > 0 && weight <= 2 {
+            for i in q * 64..q * 64 + 64 { e.k.luma[i] = 0 }
+            for i in q * 4..q * 4 + 4 { e.ny[(y * 4 + BY[i].to_u64()) * row + x * 4 + BX[i].to_u64()] = 0u8 }
+            sum = 0
+        }
+        if sum > 0 { pattern |= 1u64 << q }
+        for i in q * 4..q * 4 + 4 {
+            let cx = BX[i].to_u64()
+            let cy = BY[i].to_u64()
+            let to = at + cy * 4 * s + cx * 4
+            if e.ny[(y * 4 + cy) * row + x * 4 + cx] == 0 {
+                ovid.block.copy(e.k.py, cy * 64 + cx * 4, 16, mut e.rec.y, to, s, 4, 4)
+            } else {
+                let d = [0i32; 16]
+                ovid.block.restore(e.qy, e.k.luma, i * 16, 0, mut d)
+                ovid.block.inverse(mut d, e.k.py, cy * 64 + cx * 4, 16, mut e.rec.y, to, s)
+            }
+        }
+    }
+    pattern | (e.colour(x, y, 6) << 4)
+}
+
+/// The same for both chroma blocks: 0 for nothing, 1 for DC alone, 2 for all.
+priv fn Encoder.colour(mut e: Encoder, x: u64, y: u64, part: i32) -> u64 {
+    let s = e.src.step / 2
+    let at = y * 8 * s + x * 8
+    let a = plane(e.qc, e.src.u, e.k.pu, mut e.rec.u, at, s, part, mut e.k.cdc, mut e.k.chroma, 0, mut e.nu, (y * 2) * e.mw * 2 + x * 2, e.mw * 2)
+    let b = plane(e.qc, e.src.v, e.k.pv, mut e.rec.v, at, s, part, mut e.k.cdc, mut e.k.chroma, 1, mut e.nv, (y * 2) * e.mw * 2 + x * 2, e.mw * 2)
+    let r = std.num.max(a, b)
+    // Without the rest of the levels their counts are zero for the blocks after.
+    if r < 2 {
+        for i in 0u64..4 {
+            let c = (y * 2 + i / 2) * e.mw * 2 + x * 2 + i % 2
+            e.nu[c] = 0u8
+            e.nv[c] = 0u8
+        }
+    }
+    r
+}
+
+@overflow(wrap)
+fn plane(q: ovid.block.Quant, src: [u8], pred: [u8], mut rec: [u8], at: u64, s: u64, part: i32, mut cdc: [i32; 8], mut chroma: [i32; 128], which: u64, mut counts: [u8], c0: u64, crow: u64) -> u64 {
+    if part == 6 && ovid.block.sad(src, at, s, pred, 0, 8, 8, 8).to_u32() <= q.still {
+        for i in 0u64..4 { cdc[which * 4 + i] = 0; counts[c0 + i / 2 * crow + i % 2] = 0u8 }
+        for i in which * 64..which * 64 + 64 { chroma[i] = 0 }
+        ovid.block.copy(pred, 0, 8, mut rec, at, s, 8, 8)
+        return 0
+    }
+    let dc = [0i32; 4]
+    let any: u64 = 0
+    for i in 0u64..4 {
+        let cx = i % 2
+        let cy = i / 2
+        let d = [0i32; 16]
+        ovid.block.forward(src, at + cy * 4 * s + cx * 4, s, pred, cy * 32 + cx * 4, 8, mut d)
+        dc[i] = d[0]
+        let n = ovid.block.quantize(q, d, 1, part, mut chroma, (which * 4 + i) * 16)
+        counts[c0 + cy * crow + cx] = n.to_u8()
+        any += n
+    }
+    let h = [dc[0] + dc[1] + dc[2] + dc[3], dc[0] - dc[1] + dc[2] - dc[3], dc[0] + dc[1] - dc[2] - dc[3], dc[0] - dc[1] - dc[2] + dc[3]]
+    let round = (1i32 << q.shift.to_i32()) / part * 2
+    let l = [0i32; 4]
+    let some = false
+    for i in 0u64..4 {
+        let m = std.num.min(((h[i].abs().to_i64() * q.scale[0].to_i64() + round.to_i64()) >> (q.shift.to_i64() + 1)).to_i32(), 2000)
+        l[i] = if h[i] < 0 { -m } else { m }
+        cdc[which * 4 + i] = l[i]
+        if m != 0 { some = true }
+    }
+    let f = [l[0] + l[1] + l[2] + l[3], l[0] - l[1] + l[2] - l[3], l[0] + l[1] - l[2] - l[3], l[0] - l[1] - l[2] + l[3]]
+    for i in 0u64..4 {
+        let cx = i % 2
+        let cy = i / 2
+        let to = at + cy * 4 * s + cx * 4
+        if any == 0 && !some {
+            ovid.block.copy(pred, cy * 32 + cx * 4, 8, mut rec, to, s, 4, 4)
+        } else {
+            let d = [0i32; 16]
+            ovid.block.restore(q, chroma, (which * 4 + i) * 16, 1, mut d)
+            d[0] = (f[i] * q.back[0]) >> 1
+            ovid.block.inverse(mut d, pred, cy * 32 + cx * 4, 8, mut rec, to, s)
+        }
+    }
+    if any > 0 { 2 } else if some { 1 } else { 0 }
+}
+
+/// Write a macroblock that follows the frame before.
+priv fn Encoder.send(mut e: Encoder, x: u64, y: u64, v: [(i32, i32); 4], one: bool, pattern: u64, skip: (i32, i32)) {
+    e.set_modes(x, y, NO_MODE)
+    if one && pattern == 0 && v[0] == skip {
+        for q in 0u64..4 { e.set_motion(x, y, q, skip.0, skip.1, true) }
+        e.skipped += 1
+        return
+    }
+    e.b.ue(e.skipped)
+    e.skipped = 0
+    let bx = x.to_i64() * 2
+    let by = y.to_i64() * 2
+    if one {
+        let want = e.expected(bx, by, 2, true)
+        e.b.ue(0)
+        e.b.se(v[0].0 - want.0)
+        e.b.se(v[0].1 - want.1)
+        for q in 0u64..4 { e.set_motion(x, y, q, v[0].0, v[0].1, true) }
+    } else {
+        e.b.ue(3)
+        for q in 0u64..4 { e.b.ue(0) }
+        for q in 0u64..4 { e.set_motion(x, y, q, 0, 0, false) }
+        for q in 0u64..4 {
+            let want = e.expected(bx + (q % 2).to_i64(), by + (q / 2).to_i64(), 1, q != 3)
+            e.b.se(v[q].0 - want.0)
+            e.b.se(v[q].1 - want.1)
+            e.set_motion(x, y, q, v[q].0, v[q].1, true)
+        }
+    }
+    e.b.ue(PATTERN_INTER[pattern].to_u64())
+    if pattern > 0 {
+        e.b.se(0)
+        e.levels(x, y, pattern, false)
+    }
+}
+
+/// The average count of the blocks to the left and above.
+@inline
+fn around(counts: [u8], row: u64, bx: u64, by: u64) -> u64 {
+    let i = by * row + bx
+    if bx > 0 && by > 0 { (counts[i - 1].to_u64() + counts[i - row].to_u64() + 1) / 2 }
+    else if bx > 0 { counts[i - 1].to_u64() }
+    else if by > 0 { counts[i - row].to_u64() }
+    else { 0 }
+}
+
+/// Write the levels `pattern` says are there.
+priv fn Encoder.levels(mut e: Encoder, x: u64, y: u64, pattern: u64, whole: bool) {
+    let row = e.mw * 4
+    if whole { ovid.cavlc.block(mut e.b, e.k.dc, 0, 16, around(e.ny, row, x * 4, y * 4)) }
+    for i in 0u64..16 {
+        if (pattern >> (i / 4)) & 1 == 1 {
+            let nc = around(e.ny, row, x * 4 + BX[i].to_u64(), y * 4 + BY[i].to_u64())
+            if whole { ovid.cavlc.block(mut e.b, e.k.luma, i * 16 + 1, 15, nc) }
+            else { ovid.cavlc.block(mut e.b, e.k.luma, i * 16, 16, nc) }
+        }
+    }
+    let chroma = pattern >> 4
+    if chroma == 0 { return }
+    ovid.cavlc.block(mut e.b, e.k.cdc, 0, 4, ovid.cavlc.CHROMA_DC)
+    ovid.cavlc.block(mut e.b, e.k.cdc, 4, 4, ovid.cavlc.CHROMA_DC)
+    if chroma < 2 { return }
+    for i in 0u64..8 {
+        let bx = x * 2 + i % 2
+        let by = y * 2 + i % 4 / 2
+        let nc = if i < 4 { around(e.nu, e.mw * 2, bx, by) } else { around(e.nv, e.mw * 2, bx, by) }
+        ovid.cavlc.block(mut e.b, e.k.chroma, i * 16 + 1, 15, nc)
+    }
+}
+
+// ---- Prediction inside the frame ----
+
+/// Code a macroblock from its neighbours in the same frame, unless that fits
+/// worse than `limit`.
+priv fn Encoder.inside(mut e: Encoder, x: u64, y: u64, inter: bool, limit: i32) -> bool {
+    let s = e.src.step
+    let at = y * 16 * s + x * 16
+    let left = x > 0
+    let top = y > 0
+    let best = std.i32.MAX
+    let mode: u64 = ovid.block.DC
+    for m in 0u64..4 {
+        if (m == ovid.block.V && !top) || (m == ovid.block.H && !left) || (m == ovid.block.PLANE && !(left && top)) { continue }
+        ovid.block.whole_block(e.rec.y, at, s, 16, m, left, top, mut e.k.ty)
+        let c = ovid.block.sad(e.src.y, at, s, e.k.ty, 0, 16, 16, 16) + e.lambda * (if m == 2 { 1i32 } else { 3i32 })
+        if c < best { best = c; mode = m; e.k.py = e.k.ty }
+    }
+    let small = best > 256 && e.pieces(x, y, std.num.min(best, limit))
+    if !small && best >= limit { return false }
+
+    if inter { e.b.ue(e.skipped); e.skipped = 0 }
+    for q in 0u64..4 { e.set_motion(x, y, q, 0, 0, false) }
+    let shift = if inter { 5u64 } else { 0u64 }
+    let colour_mode = e.pick_colour(x, y)
+    if small {
+        let row = e.mw * 4
+        let pattern: u64 = 0
+        for i in 0u64..16 {
+            if e.ny[(y * 4 + BY[i].to_u64()) * row + x * 4 + BX[i].to_u64()] > 0 { pattern |= 1u64 << (i / 4) }
+        }
+        pattern |= e.colour(x, y, 3) << 4
+        e.b.ue(shift)
+        for i in 0u64..16 {
+            let m = e.k.sent[i].to_u64()
+            if m == 8 { e.b.put(1, 1) } else { e.b.put(m, 4) }
+        }
+        e.b.ue(colour_mode)
+        e.b.ue(PATTERN_INTRA[pattern].to_u64())
+        if pattern > 0 {
+            e.b.se(0)
+            e.levels(x, y, pattern, false)
+        }
+        return true
+    }
+    e.set_modes(x, y, NO_MODE)
+    let full = e.big(x, y)
+    let chroma = e.colour(x, y, 3)
+    e.b.ue(shift + 1 + mode + 4 * chroma + (if full { 12u64 } else { 0u64 }))
+    e.b.ue(colour_mode)
+    e.b.se(0)
+    e.levels(x, y, (if full { 15u64 } else { 0u64 }) | (chroma << 4), true)
+    true
+}
+
+/// Quantize and rebuild a macroblock predicted as a whole from `py`: the DC
+/// of its sixteen blocks goes through a transform of its own. Says whether
+/// anything but DC is left.
+priv fn Encoder.big(mut e: Encoder, x: u64, y: u64) -> bool {
+    let s = e.src.step
+    let at = y * 16 * s + x * 16
+    let row = e.mw * 4
+    let dc = [0i32; 16]
+    let sum: u64 = 0
+    for i in 0u64..16 {
+        let cx = BX[i].to_u64()
+        let cy = BY[i].to_u64()
+        let d = [0i32; 16]
+        ovid.block.forward(e.src.y, at + cy * 4 * s + cx * 4, s, e.k.py, cy * 64 + cx * 4, 16, mut d)
+        dc[cy * 4 + cx] = d[0]
+        let n = ovid.block.quantize(e.qy, d, 1, 3, mut e.k.luma, i * 16)
+        e.ny[(y * 4 + cy) * row + x * 4 + cx] = n.to_u8()
+        sum += n
+    }
+    ovid.block.hadamard(mut dc)
+    let round = ((1i32 << e.qy.shift.to_i32()) / 3 * 2).to_i64()
+    for k in 0u64..16 {
+        let v = dc[ovid.block.SCAN[k].to_u64()]
+        let half = ((v.abs() + 1) >> 1).to_i64()
+        let m = std.num.min(((half * e.qy.scale[0].to_i64() + round) >> (e.qy.shift.to_i64() + 1)).to_i32(), 2000)
+        e.k.dc[k] = if v < 0 { -m } else { m }
+    }
+    let f = [0i32; 16]
+    for k in 0u64..16 { f[ovid.block.SCAN[k].to_u64()] = e.k.dc[k] }
+    ovid.block.hadamard(mut f)
+    for i in 0u64..16 {
+        let cx = BX[i].to_u64()
+        let cy = BY[i].to_u64()
+        let d = [0i32; 16]
+        ovid.block.restore(e.qy, e.k.luma, i * 16, 1, mut d)
+        // `back` already holds the step's power of two; the DC has two bits less.
+        d[0] = (f[cy * 4 + cx] * e.qy.back[0] + 2) >> 2
+        ovid.block.inverse(mut d, e.k.py, cy * 64 + cx * 4, 16, mut e.rec.y, at + cy * 4 * s + cx * 4, s)
+    }
+    sum > 0
+}
+
+/// Predict, quantize and rebuild a macroblock 4x4 block by block, each from
+/// the ones before it. Gives up once it costs more than `limit`.
+priv fn Encoder.pieces(mut e: Encoder, x: u64, y: u64, limit: i32) -> bool {
+    let s = e.src.step
+    let row = e.mw * 4
+    let cost = 6 * e.lambda
+    for i in 0u64..16 {
+        let bx = x * 4 + BX[i].to_u64()
+        let by = y * 4 + BY[i].to_u64()
+        let at = by * 4 * s + bx * 4
+        let left = bx > 0
+        let top = by > 0
+        let right = top && (if BY[i] == 0 { bx + 1 < row } else { i != 3 && i != 7 && i != 11 && i != 13 && i != 15 && i != 5 })
+        let edge = ovid.block.border(e.rec.y, at, s, left, top, right)
+        let c = by * row + bx
+        let likely = if left && top { std.num.min(e.modes[c - 1], e.modes[c - row]).to_u64() } else { NO_MODE.to_u64() }
+        let best = std.i32.MAX
+        let mode: u64 = 2
+        let pred = [0u8; 16]
+        for m in 0u64..9 {
+            let needs_top = m == 0 || m == 3 || m == 7
+            let needs_left = m == 1 || m == 8
+            let needs_all = m == 4 || m == 5 || m == 6
+            if (needs_top && !top) || (needs_left && !left) || (needs_all && !(top && left)) { continue }
+            let p = [0u8; 16]
+            ovid.block.small_block(edge, m, left, top, mut p)
+            let d = small_sad(e.src.y, at, s, p) + (if m == likely { e.lambda } else { 4 * e.lambda })
+            if d < best { best = d; mode = m; pred = p }
+        }
+        cost += best
+        if cost >= limit { return false }
+        e.modes[c] = mode.to_u8()
+        e.k.sent[i] = (if mode == likely { 8u64 } else if mode < likely { mode } else { mode - 1 }).to_u8()
+        let d = [0i32; 16]
+        ovid.block.forward(e.src.y, at, s, pred, 0, 4, mut d)
+        let n = ovid.block.quantize(e.qy, d, 0, 3, mut e.k.luma, i * 16)
+        e.ny[c] = n.to_u8()
+        if n == 0 {
+            ovid.block.copy(pred, 0, 4, mut e.rec.y, at, s, 4, 4)
+        } else {
+            ovid.block.restore(e.qy, e.k.luma, i * 16, 0, mut d)
+            ovid.block.inverse(mut d, pred, 0, 4, mut e.rec.y, at, s)
+        }
+    }
+    true
+}
+
+@inline @overflow(wrap)
+fn small_sad(a: [u8], at: u64, s: u64, p: [u8; 16]) -> i32 {
+    let sum: i32 = 0
+    for y in 0u64..4 {
+        let r = a[at + y * s..at + y * s + 4]
+        for x in 0u64..4 { sum += ovid.block.size(r[x].to_i32() - p[y * 4 + x].to_i32()) }
+    }
+    sum
+}
+
+/// Choose the chroma prediction, leave it in `pu` and `pv`, and return the
+/// number it is sent as.
+priv fn Encoder.pick_colour(mut e: Encoder, x: u64, y: u64) -> u64 {
+    let s = e.src.step / 2
+    let at = y * 8 * s + x * 8
+    let left = x > 0
+    let top = y > 0
+    let best = std.i32.MAX
+    let mode: u64 = 0
+    // Sent as 0 for DC, 1 for the column to the left, 2 for the row above, 3 for a plane.
+    for m in 0u64..4 {
+        if (m == 2 && !top) || (m == 1 && !left) || (m == 3 && !(left && top)) { continue }
+        let u = [0u8; 64]
+        let v = [0u8; 64]
+        if m == 0 {
+            ovid.block.chroma_dc(e.rec.u, at, s, left, top, mut u)
+            ovid.block.chroma_dc(e.rec.v, at, s, left, top, mut v)
+        } else {
+            let k = if m == 1 { ovid.block.H } else if m == 2 { ovid.block.V } else { ovid.block.PLANE }
+            ovid.block.whole_block(e.rec.u, at, s, 8, k, left, top, mut u)
+            ovid.block.whole_block(e.rec.v, at, s, 8, k, left, top, mut v)
+        }
+        let c = ovid.block.sad(e.src.u, at, s, u, 0, 8, 8, 8) + ovid.block.sad(e.src.v, at, s, v, 0, 8, 8, 8) + e.lambda * (if m == 0 { 1i32 } else { 3i32 })
+        if c < best { best = c; mode = m; e.k.pu = u; e.k.pv = v }
+    }
+    mode
+}
+
+// ---- Parameter sets ----
+
+/// The lowest level whose limits hold this size and rate.
+pub fn level(w: u64, h: u64, fps_num: u64, fps_den: u64) -> u64 {
+    let size = (w + 15) / 16 * ((h + 15) / 16)
+    let rate = size * fps_num / fps_den
+    for (l, r, s) in [(30u64, 40500u64, 1620u64), (31, 108000, 3600), (32, 216000, 5120), (40, 245760, 8192), (42, 522240, 8704), (50, 589824, 22080), (51, 983040, 36864), (52, 2073600, 36864), (60, 4177920, 139264), (61, 8355840, 139264)] {
+        if rate <= r && size <= s { return l }
+    }
+    62
+}
+
+/// The sequence parameter set: size, rate, and that colours are BT.709.
+pub fn sequence(w: u64, h: u64, fps_num: u64, fps_den: u64) -> Vec<u8> {
+    let b = ovid.bits.Bits.new()
+    b.put(66, 8)
+    // Constrained Baseline: what every decoder can play.
+    b.put(0xC0, 8)
+    b.put(level(w, h, fps_num, fps_den), 8)
+    b.ue(0)
+    b.ue(4)
+    b.ue(2)
+    b.ue(1)
+    b.put(0, 1)
+    b.ue((w + 15) / 16 - 1)
+    b.ue((h + 15) / 16 - 1)
+    b.put(3, 2)
+    let cut_w = ((w + 15) / 16 * 16 - w) / 2
+    let cut_h = ((h + 15) / 16 * 16 - h) / 2
+    if cut_w > 0 || cut_h > 0 {
+        b.put(1, 1)
+        b.ue(0)
+        b.ue(cut_w)
+        b.ue(0)
+        b.ue(cut_h)
+    } else { b.put(0, 1) }
+    // Video usability: BT.709 in studio range, a fixed rate, no reordering.
+    b.put(1, 1)
+    b.put(0, 2)
+    b.put(1, 1)
+    b.put(5, 3)
+    b.put(0, 1)
+    b.put(1, 1)
+    b.put(1, 8)
+    b.put(1, 8)
+    b.put(1, 8)
+    // Each colour sample is the mean of four pixels, so it sits between them.
+    b.put(1, 1)
+    b.ue(1)
+    b.ue(1)
+    b.put(1, 1)
+    b.put(fps_den, 32)
+    b.put(fps_num * 2, 32)
+    b.put(1, 1)
+    b.put(0, 3)
+    b.put(1, 1)
+    b.put(1, 1)
+    b.ue(0)
+    b.ue(0)
+    b.ue(16)
+    b.ue(16)
+    b.ue(0)
+    b.ue(1)
+    b.put(1, 1)
+    nal(0x67u8, b.finish())
+}
+
+/// The picture parameter set.
+pub fn picture() -> Vec<u8> {
+    let b = ovid.bits.Bits.new()
+    b.ue(0)
+    b.ue(0)
+    b.put(0, 2)
+    b.ue(0)
+    b.ue(0)
+    b.ue(0)
+    b.put(0, 3)
+    b.se(0)
+    b.se(0)
+    b.se(0)
+    b.put(4, 3)
+    b.put(1, 1)
+    nal(0x68u8, b.finish())
+}

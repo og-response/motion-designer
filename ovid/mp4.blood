@@ -1,0 +1,379 @@
+/// MP4 files: the boxes around encoded pictures and sound (ISO/IEC 14496-12,
+/// -14 and -15). The index comes first, so a file plays while it downloads.
+namespace ovid.mp4
+
+/// Sound as AAC frames of 1,024 samples each.
+pub struct Sound {
+    rate: u64
+    channels: u64
+    /// The decoder's settings, two bytes.
+    setup: Vec<u8>
+    frames: Vec<Vec<u8>>
+    /// Samples at the start that only warm the decoder up.
+    lead: u64
+    /// Samples to play.
+    length: u64
+}
+
+/// Pictures in groups: each group's first one is a keyframe.
+pub struct Movie {
+    w: u64
+    h: u64
+    fps_num: u64
+    fps_den: u64
+    sps: Vec<u8>
+    pps: Vec<u8>
+    groups: Vec<Vec<Vec<u8>>>
+    sound: Option<Sound>
+}
+
+fn open(mut o: Vec<u8>, tag: str) -> u64 {
+    let at = o.len()
+    o.push_u32_be(0u32)
+    o.push_bytes(tag)
+    at
+}
+
+fn shut(mut o: Vec<u8>, at: u64) {
+    let n = (o.len() - at).to_u32()
+    o.put_u32_be(at, n)
+}
+
+fn zeros(mut o: Vec<u8>, n: u64) { for _i in 0..n { o.push(0u8) } }
+
+fn u16be(mut o: Vec<u8>, v: u64) { o.push_u16_be(v.to_u16()) }
+fn u32be(mut o: Vec<u8>, v: u64) { o.push_u32_be(v.to_u32()) }
+
+/// The matrix that turns and moves nothing.
+fn matrix(mut o: Vec<u8>) {
+    for v in [0x10000u64, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000] { u32be(mut o, v) }
+}
+
+/// Milliseconds in the movie's clock.
+const CLOCK: u64 = 1000
+
+/// Where every sample goes: how long the sound's share of each group is.
+struct Plan {
+    /// Sound frames that follow each group.
+    share: Vec<u64>
+}
+
+fn plan(m: Movie) -> Plan {
+    let share = Vec.new<u64>()
+    let .Some(s) = m.sound else { return Plan { share } }
+    let shown: u64 = 0
+    let done: u64 = 0
+    for i in 0..m.groups.len() {
+        shown += m.groups[i].len()
+        let until = if i + 1 == m.groups.len() { s.frames.len() } else {
+            std.num.min(shown * m.fps_den * s.rate / m.fps_num / 1024 + 1, s.frames.len())
+        }
+        share.push(until - done)
+        done = until
+    }
+    Plan { share }
+}
+
+/// The whole file.
+pub fn write(m: Movie) -> Vec<u8> {
+    let p = plan(m)
+    let size: u64 = 0
+    for g in m.groups { for s in g { size += s.len() + 4 } }
+    if m.sound is .Some(s) { for f in s.frames { size += f.len() } }
+    // The index holds file positions, and its own length moves them: lay it
+    // out once to learn that length.
+    let head = index(m, p, 0)
+    let out = Vec.with_capacity<u8>(head.len() + size + 64)
+    out.append_move(index(m, p, head.len() + 8))
+    u32be(mut out, size + 8)
+    out.push_bytes("mdat")
+    let next: u64 = 0
+    for i in 0..m.groups.len() {
+        for s in m.groups[i] {
+            u32be(mut out, s.len())
+            out.push_bytes(s)
+        }
+        if m.sound is .Some(s) {
+            for k in next..next + p.share[i] { out.push_bytes(s.frames[k]) }
+            next += p.share[i]
+        }
+    }
+    out
+}
+
+fn index(m: Movie, p: Plan, data: u64) -> Vec<u8> {
+    let o = Vec.new<u8>()
+    let ftyp = open(mut o, "ftyp")
+    o.push_bytes("isom")
+    u32be(mut o, 512)
+    o.push_bytes("isomiso2avc1mp41")
+    shut(mut o, ftyp)
+
+    let count: u64 = 0
+    for g in m.groups { count += g.len() }
+    let ms = count * m.fps_den * CLOCK / m.fps_num
+    let moov = open(mut o, "moov")
+    let mvhd = open(mut o, "mvhd")
+    zeros(mut o, 12)
+    u32be(mut o, CLOCK)
+    u32be(mut o, ms)
+    u32be(mut o, 0x10000)
+    u16be(mut o, 0x100)
+    zeros(mut o, 10)
+    matrix(mut o)
+    zeros(mut o, 24)
+    u32be(mut o, 3)
+    shut(mut o, mvhd)
+    video(mut o, m, p, data, count, ms)
+    if m.sound is .Some(s) { audio(mut o, m, s, p, data) }
+    shut(mut o, moov)
+    o
+}
+
+fn track_head(mut o: Vec<u8>, id: u64, ms: u64, volume: u64, w: u64, h: u64) {
+    let tkhd = open(mut o, "tkhd")
+    u32be(mut o, 3)
+    zeros(mut o, 8)
+    u32be(mut o, id)
+    zeros(mut o, 4)
+    u32be(mut o, ms)
+    zeros(mut o, 12)
+    u16be(mut o, volume)
+    zeros(mut o, 2)
+    matrix(mut o)
+    u32be(mut o, w << 16)
+    u32be(mut o, h << 16)
+    shut(mut o, tkhd)
+}
+
+fn media_head(mut o: Vec<u8>, scale: u64, length: u64, kind: str, name: str) {
+    let mdhd = open(mut o, "mdhd")
+    zeros(mut o, 12)
+    u32be(mut o, scale)
+    u32be(mut o, length)
+    u16be(mut o, 0x55C4)
+    u16be(mut o, 0)
+    shut(mut o, mdhd)
+    let hdlr = open(mut o, "hdlr")
+    zeros(mut o, 8)
+    o.push_bytes(kind)
+    zeros(mut o, 12)
+    o.push_bytes(name)
+    o.push(0u8)
+    shut(mut o, hdlr)
+}
+
+fn data_here(mut o: Vec<u8>) {
+    let dinf = open(mut o, "dinf")
+    let dref = open(mut o, "dref")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    let url = open(mut o, "url ")
+    u32be(mut o, 1)
+    shut(mut o, url)
+    shut(mut o, dref)
+    shut(mut o, dinf)
+}
+
+/// Chunk positions: 32 bits when they fit, 64 when not.
+fn positions(mut o: Vec<u8>, at: Vec<u64>) {
+    let far = at.len() > 0 && at[at.len() - 1] > 0xFFFFFFFF
+    let stco = open(mut o, if far { "co64" } else { "stco" })
+    zeros(mut o, 4)
+    u32be(mut o, at.len())
+    for a in at { if far { o.push_u64_be(a) } else { u32be(mut o, a) } }
+    shut(mut o, stco)
+}
+
+/// Runs of chunks that hold the same number of samples.
+fn chunk_sizes(mut o: Vec<u8>, per: Vec<u64>) {
+    let stsc = open(mut o, "stsc")
+    zeros(mut o, 4)
+    let at = o.len()
+    u32be(mut o, 0)
+    let runs: u64 = 0
+    for i in 0..per.len() {
+        if i == 0 || per[i] != per[i - 1] {
+            u32be(mut o, i + 1)
+            u32be(mut o, per[i])
+            u32be(mut o, 1)
+            runs += 1
+        }
+    }
+    o.put_u32_be(at, runs.to_u32())
+    shut(mut o, stsc)
+}
+
+fn video(mut o: Vec<u8>, m: Movie, p: Plan, data: u64, count: u64, ms: u64) {
+    let trak = open(mut o, "trak")
+    track_head(mut o, 1, ms, 0, m.w, m.h)
+    let mdia = open(mut o, "mdia")
+    media_head(mut o, m.fps_num, count * m.fps_den, "vide", "Ovid video")
+    let minf = open(mut o, "minf")
+    let vmhd = open(mut o, "vmhd")
+    u32be(mut o, 1)
+    zeros(mut o, 8)
+    shut(mut o, vmhd)
+    data_here(mut o)
+    let stbl = open(mut o, "stbl")
+
+    let stsd = open(mut o, "stsd")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    let avc1 = open(mut o, "avc1")
+    zeros(mut o, 6)
+    u16be(mut o, 1)
+    zeros(mut o, 16)
+    u16be(mut o, m.w)
+    u16be(mut o, m.h)
+    u32be(mut o, 0x480000)
+    u32be(mut o, 0x480000)
+    zeros(mut o, 4)
+    u16be(mut o, 1)
+    zeros(mut o, 32)
+    u16be(mut o, 24)
+    u16be(mut o, 0xFFFF)
+    let avcc = open(mut o, "avcC")
+    o.push(1u8)
+    o.push_bytes(m.sps[1..4])
+    o.push(0xFFu8)
+    o.push(0xE1u8)
+    u16be(mut o, m.sps.len())
+    o.push_bytes(m.sps)
+    o.push(1u8)
+    u16be(mut o, m.pps.len())
+    o.push_bytes(m.pps)
+    // The High profile also says here that the picture is 4:2:0 in 8 bits.
+    if m.sps[1] >= 100 { o.push_bytes([0xFDu8, 0xF8, 0xF8, 0]) }
+    shut(mut o, avcc)
+    let colr = open(mut o, "colr")
+    o.push_bytes("nclx")
+    u16be(mut o, 1)
+    u16be(mut o, 1)
+    u16be(mut o, 1)
+    o.push(0u8)
+    shut(mut o, colr)
+    shut(mut o, avc1)
+    shut(mut o, stsd)
+
+    let stts = open(mut o, "stts")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    u32be(mut o, count)
+    u32be(mut o, m.fps_den)
+    shut(mut o, stts)
+    let stss = open(mut o, "stss")
+    zeros(mut o, 4)
+    u32be(mut o, m.groups.len())
+    let n: u64 = 1
+    for g in m.groups { u32be(mut o, n); n += g.len() }
+    shut(mut o, stss)
+    chunk_sizes(mut o, [g.len() for g in m.groups])
+    let stsz = open(mut o, "stsz")
+    zeros(mut o, 8)
+    u32be(mut o, count)
+    for g in m.groups { for s in g { u32be(mut o, s.len() + 4) } }
+    shut(mut o, stsz)
+    positions(mut o, starts(m, p, data, true))
+    shut(mut o, stbl)
+    shut(mut o, minf)
+    shut(mut o, mdia)
+    shut(mut o, trak)
+}
+
+/// Where each group's pictures start in the file, or its sound.
+fn starts(m: Movie, p: Plan, data: u64, pictures: bool) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    let at = data
+    let next: u64 = 0
+    for i in 0..m.groups.len() {
+        if pictures { out.push(at) }
+        for s in m.groups[i] { at += s.len() + 4 }
+        if m.sound is .Some(s) {
+            if !pictures && p.share[i] > 0 { out.push(at) }
+            for k in next..next + p.share[i] { at += s.frames[k].len() }
+            next += p.share[i]
+        }
+    }
+    out
+}
+
+fn audio(mut o: Vec<u8>, m: Movie, s: Sound, p: Plan, data: u64) {
+    let trak = open(mut o, "trak")
+    let ms = s.length * CLOCK / s.rate
+    track_head(mut o, 2, ms, 0x100, 0, 0)
+    // Play from past the warm-up.
+    let edts = open(mut o, "edts")
+    let elst = open(mut o, "elst")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    u32be(mut o, ms)
+    u32be(mut o, s.lead)
+    u32be(mut o, 0x10000)
+    shut(mut o, elst)
+    shut(mut o, edts)
+    let mdia = open(mut o, "mdia")
+    media_head(mut o, s.rate, s.frames.len() * 1024, "soun", "Ovid sound")
+    let minf = open(mut o, "minf")
+    let smhd = open(mut o, "smhd")
+    zeros(mut o, 8)
+    shut(mut o, smhd)
+    data_here(mut o)
+    let stbl = open(mut o, "stbl")
+    let stsd = open(mut o, "stsd")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    let mp4a = open(mut o, "mp4a")
+    zeros(mut o, 6)
+    u16be(mut o, 1)
+    zeros(mut o, 8)
+    u16be(mut o, s.channels)
+    u16be(mut o, 16)
+    zeros(mut o, 4)
+    u32be(mut o, s.rate << 16)
+    let esds = open(mut o, "esds")
+    zeros(mut o, 4)
+    let most: u64 = 0
+    let sum: u64 = 0
+    for f in s.frames { most = std.num.max(most, f.len()); sum += f.len() }
+    let mean = sum * 8 * s.rate / (s.frames.len() * 1024)
+    let n = s.setup.len()
+    o.push(3u8)
+    o.push((23 + n).to_u8())
+    u16be(mut o, 2)
+    o.push(0u8)
+    o.push(4u8)
+    o.push((15 + n).to_u8())
+    o.push(0x40u8)
+    o.push(0x15u8)
+    o.push(0u8)
+    u16be(mut o, 6144)
+    u32be(mut o, most * 8 * s.rate / 1024)
+    u32be(mut o, mean)
+    o.push(5u8)
+    o.push(n.to_u8())
+    o.push_bytes(s.setup)
+    o.push(6u8)
+    o.push(1u8)
+    o.push(2u8)
+    shut(mut o, esds)
+    shut(mut o, mp4a)
+    shut(mut o, stsd)
+    let stts = open(mut o, "stts")
+    zeros(mut o, 4)
+    u32be(mut o, 1)
+    u32be(mut o, s.frames.len())
+    u32be(mut o, 1024)
+    shut(mut o, stts)
+    chunk_sizes(mut o, [k for k in p.share if k > 0])
+    let stsz = open(mut o, "stsz")
+    zeros(mut o, 8)
+    u32be(mut o, s.frames.len())
+    for f in s.frames { u32be(mut o, f.len()) }
+    shut(mut o, stsz)
+    positions(mut o, starts(m, p, data, false))
+    shut(mut o, stbl)
+    shut(mut o, minf)
+    shut(mut o, mdia)
+    shut(mut o, trak)
+}

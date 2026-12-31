@@ -1,0 +1,303 @@
+/// What a film is told as: a list of shots in JSON. Nothing here draws; this
+/// turns the words of the description into beats, colours and places.
+namespace ovid_studio
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Story {
+    size: str = "9:16"
+    /// How many pixels the shorter side has, as people say it.
+    resolution: str = "1080p"
+    music: str = ""
+    /// Seconds into the track; below 0, the film finds its own place.
+    start: f32 = -1.0
+    /// Only for a film without music.
+    bpm: f32 = 120.0
+    quality: u64 = 21
+    colors: Colors = Colors {}
+    shots: Vec<Shot>
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Colors { dark: str = "#0D0D0F", light: str = "#EFEBE3", accent: str = "#FF4A1C" }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Shot {
+    kind: str
+    /// 0: as long as the kind needs.
+    beats: f32 = 0.0
+    drop: bool = false
+    @std.Json(omit_empty)
+    ground: str = ""
+    @std.Json(omit_empty)
+    text: str = ""
+    @std.Json(omit_empty)
+    small: str = ""
+    @std.Json(omit_empty)
+    items: Vec<str> = Vec.new<str>()
+    @std.Json(omit_empty)
+    edits: Vec<Edit> = Vec.new<Edit>()
+    @std.Json(omit_empty)
+    figure: str = ""
+    from: f32 = 0.0
+    to: f32 = 100.0
+    @std.Json(omit_empty)
+    unit: str = ""
+    digits: u64 = 0
+    @std.Json(omit_empty)
+    image: str = ""
+}
+
+/// One change of a line of code: what stands after its last "= " from then on.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Edit { line: u64, to: str }
+
+/// The description cannot be made into a film.
+@derive(std.Show)
+struct Wrong { why: str }
+
+@derive(Copy, Eq)
+enum Kind { Words, Slam, Count, List, Image, Code, Ring, Wall, Name }
+
+fn kind_of(s: str) -> Kind fails { Wrong } {
+    if s == "words" { return Kind.Words }
+    if s == "slam" { return Kind.Slam }
+    if s == "count" { return Kind.Count }
+    if s == "list" { return Kind.List }
+    if s == "image" { return Kind.Image }
+    if s == "code" { return Kind.Code }
+    if s == "ring" { return Kind.Ring }
+    if s == "wall" { return Kind.Wall }
+    if s == "name" { return Kind.Name }
+    fail Wrong { why: "there is no shot of the kind \"${s}\": use words, slam, count, list, image, code, ring, wall or name" }
+}
+
+fn color_of(s: str) -> u32 fails { Wrong } {
+    let v: u32 = 0
+    let from: u64 = if s.starts_with("#") { 1 } else { 0 }
+    if s.len() != from + 6 { fail Wrong { why: "a colour is written as \"#FF4A1C\", not \"${s}\"" } }
+    for i in from..s.len() {
+        let b = s.byte(i)
+        let d = if b >= 48 && b <= 57 { b - 48 } else if b >= 65 && b <= 70 { b - 55 } else if b >= 97 && b <= 102 { b - 87 } else { fail Wrong { why: "a colour is written as \"#FF4A1C\", not \"${s}\"" } }
+        v = v * 16 + d.to_u32()
+    }
+    v
+}
+
+fn size_of(s: str, resolution: str) -> (u64, u64) fails { Wrong } {
+    let r = resolution.lower()
+    let short: u64 = if r == "1080p" { 1080 } else if r == "1440p" || r == "2k" { 1440 } else if r == "2160p" || r == "4k" { 2160 } else { fail Wrong { why: "the resolution is \"1080p\", \"1440p\" or \"4k\", not \"${resolution}\"" } }
+    if s == "9:16" { return (short, short * 16 / 9) }
+    if s == "16:9" { return (short * 16 / 9, short) }
+    if s == "1:1" { return (short, short) }
+    if s == "4:5" { return (short, short * 5 / 4) }
+    fail Wrong { why: "the size is \"9:16\", \"16:9\", \"1:1\" or \"4:5\", not \"${s}\"" }
+}
+
+test "a film has the size its story asks for, and every side is even" {
+    assert size_of("9:16", "1080p")? == (1080, 1920) && size_of("16:9", "4K")? == (3840, 2160)
+    for s in ["9:16", "16:9", "1:1", "4:5"] { for r in ["1080p", "1440p", "4k"] { let (w, h) = size_of(s, r)?; assert w % 2 == 0 && h % 2 == 0 } }
+    assert (try size_of("9:16", "8k")).is_err()
+}
+
+/// How light a colour looks, 0 to 1, and how far two are apart, 1 to 21.
+fn light_of(v: u32) -> f32 { 0.2126 * one_light(v >> 16) + 0.7152 * one_light(v >> 8) + 0.0722 * one_light(v) }
+
+fn one_light(v: u32) -> f32 { std.f32.pow((v & 255).to_f32() / 255.0, 2.2) }
+
+fn contrast(a: u32, b: u32) -> f32 {
+    let (x, y) = (light_of(a) + 0.05, light_of(b) + 0.05)
+    if x > y { x / y } else { y / x }
+}
+
+/// Up to whole bars.
+fn bars(n: f32) -> f32 { std.f32.max((n / 4.0 - 0.001).ceil(), 1.0) * 4.0 }
+
+/// The words of a line, and which of them stand between stars.
+fn split_words(s: str) -> Vec<(str, bool)> {
+    let out = Vec.new<(str, bool)>()
+    let hot = false
+    for raw in s.split(" ") {
+        if raw.len() == 0 { continue }
+        let on = hot || raw.starts_with("*")
+        let stars = raw.count("*")
+        if stars % 2 == 1 { hot = !hot }
+        let clean = raw.replace("*", "")
+        if clean.len() > 0 { out.push((clean, on)) }
+    }
+    out
+}
+
+/// A word in its place: its pen at `x`, its baseline at `y`.
+struct Word { text: str, x: f32, y: f32, size: f32, wide: f32, hot: bool }
+
+@derive(Copy)
+struct Area { x: f32, y: f32, w: f32, h: f32 }
+
+const TIGHT: f32 = -0.03
+/// Of the size: how high capitals are, how far lines and words are apart.
+const CAPS: f32 = 0.727
+const LEAD: f32 = 1.0
+const SPACE: f32 = 0.235
+
+/// Set `text` as large as fits into `a`, no larger than `most`, its lines in
+/// the middle. Lines break where that lets the letters be largest.
+fn set(f: ovid.Font, text: str, a: Area, most: f32, middle: bool) -> Vec<Word> {
+    let words = split_words(text)
+    let n = words.len()
+    let out = Vec.new<Word>()
+    if n == 0 { return out }
+    let wide = Vec.new<f32>()
+    for (w, _) in words { wide.push(f.width(w, 1.0, TIGHT)) }
+    // Every run of words is a width the longest line might have.
+    let best: f32 = 0.0
+    let limit: f32 = 0.0
+    for i in 0..n {
+        let run: f32 = -SPACE
+        for j in i..n {
+            run = run + SPACE + wide[j]
+            let (rows, top) = broken(wide, run)
+            let size = std.f32.min(a.w / top, a.h / ((rows - 1).to_f32() * LEAD + 1.0))
+            if size > best + 0.001 { best = size; limit = run }
+        }
+    }
+    let size = std.f32.min(best, most)
+    let (rows, _) = broken(wide, limit)
+    let base = a.y + a.h / 2.0 - ((rows - 1).to_f32() * LEAD + CAPS) * size / 2.0 + CAPS * size
+    let i: u64 = 0
+    for r in 0..rows {
+        let from = i
+        let run: f32 = wide[i]
+        i += 1
+        while i < n && run + SPACE + wide[i] <= limit + 0.0001 { run = run + SPACE + wide[i]; i += 1 }
+        let x = if middle { a.x + (a.w - run * size) / 2.0 } else { a.x }
+        for k in from..i {
+            out.push(Word { text: words[k].0.clone(), x, y: base + r.to_f32() * LEAD * size, size, wide: wide[k] * size, hot: words[k].1 })
+            x = x + (wide[k] + SPACE) * size
+        }
+    }
+    out
+}
+
+/// Where a line ends below its baseline, as a part of its size, so that lines
+/// of one size are `LEAD` apart.
+const DEEP: f32 = 0.273
+
+/// Set `text` as a poster: every line fills the width of `a`, so short words
+/// come out the largest, and together the lines fill its height where they can.
+/// For frames that are taller than wide.
+fn poster(f: ovid.Font, text: str, a: Area, most: f32) -> Vec<Word> {
+    let words = split_words(text)
+    let n = words.len()
+    if n < 2 || n > 10 { return set(f, text, a, most, true) }
+    let wide = Vec.new<f32>()
+    for (w, _) in words { wide.push(f.width(w, 1.0, TIGHT)) }
+    // Every way to break the words into lines, and the one with the most ink.
+    let best: f32 = 0.0
+    let way: u64 = 0
+    for w in 0..1u64 << (n - 1) {
+        let (lines, _) = filled(wide, w, a, most)
+        let ink: f32 = 0.0
+        for l in lines { ink = ink + l.2 * l.2 * l.3 }
+        // A line does not end on "a" or "in", least of all when that is the
+        // whole of it.
+        for i in 0..n - 1 { if (w >> i) & 1 == 1 && letters_in(words[i].0) <= 2 { ink = ink * 0.3 } }
+        if ink > best { best = ink; way = w }
+    }
+    let (lines, high) = filled(wide, way, a, most)
+    let out = Vec.new<Word>()
+    let y = a.y + (a.h - high) / 2.0
+    for r in 0..lines.len() {
+        let (from, to, size, run) = lines[r]
+        y = y + CAPS * size + if r > 0 { DEEP * lines[r - 1].2 } else { 0.0 }
+        let x = a.x + (a.w - run * size) / 2.0
+        for k in from..to {
+            out.push(Word { text: words[k].0.clone(), x, y, size, wide: wide[k] * size, hot: words[k].1 })
+            x = x + (wide[k] + SPACE) * size
+        }
+    }
+    out
+}
+
+/// The lines of one way to break words, a set bit of `way` ending a line after
+/// its word: from, to, size and width at size 1. And how high they are together.
+fn filled(wide: [f32], way: u64, a: Area, most: f32) -> (Vec<(u64, u64, f32, f32)>, f32) {
+    let lines = Vec.new<(u64, u64, f32, f32)>()
+    let from: u64 = 0
+    let run: f32 = 0.0
+    let least = most
+    for i in 0..wide.len() {
+        run = run + wide[i] + if i > from { SPACE } else { 0.0 }
+        if i + 1 < wide.len() && (way >> i) & 1 == 0 { continue }
+        least = std.f32.min(least, a.w / run)
+        lines.push((from, i + 1, a.w / run, run))
+        from = i + 1
+        run = 0.0
+    }
+    // No line so large that another looks lost, nor all of them too high.
+    let (low, top) = (0.0f32, std.f32.min(most, least * 2.4))
+    if high_of(lines, top) > a.h {
+        for _i in 0u64..20 { let mid = (low + top) / 2.0; if high_of(lines, mid) > a.h { top = mid } else { low = mid } }
+        top = low
+    }
+    for i in 0..lines.len() { lines[i].2 = std.f32.min(lines[i].2, top) }
+    let high = high_of(lines, top)
+    (lines, high)
+}
+
+/// How high lines are when none is larger than `top`: from the first one's
+/// capitals to the last one's baseline.
+fn high_of(lines: [(u64, u64, f32, f32)], top: f32) -> f32 {
+    let high: f32 = 0.0
+    for i in 0..lines.len() { high = high + std.f32.min(lines[i].2, top) * (CAPS + if i + 1 < lines.len() { DEEP } else { 0.0 }) }
+    high
+}
+
+test "a poster fills its place and keeps within it" {
+    let .Some(f) = ovid.Font.parse(from_base64(BOLD)) else { assert false; return }
+    let a = Area { x: 80.0, y: 230.0, w: 920.0, h: 1350.0 }
+    for t in ["Say it", "Your code makes *the video*", "Видео из кода за десять секунд", "Every word of a long sentence still finds its place here"] {
+        let p = poster(f, t, a, 620.0)
+        let (left, right, top, low) = (1.0e6f32, 0.0f32, 1.0e6f32, 0.0f32)
+        for w in p {
+            left = std.f32.min(left, w.x)
+            right = std.f32.max(right, w.x + w.wide)
+            top = std.f32.min(top, w.y - CAPS * w.size)
+            low = std.f32.max(low, w.y)
+        }
+        assert p.len() == split_words(t).len()
+        assert left >= a.x - 0.5 && right <= a.x + a.w + 0.5 && top >= a.y - 0.5 && low <= a.y + a.h + 0.5
+        assert right - left > a.w * 0.85 && low - top > a.h * 0.5
+    }
+}
+
+/// How many lines words make when none is wider than `limit`, and the widest.
+fn broken(wide: [f32], limit: f32) -> (u64, f32) {
+    let rows: u64 = 1
+    let run: f32 = -SPACE
+    let top: f32 = 0.0
+    for w in wide {
+        if run > 0.0 && run + SPACE + w > limit + 0.0001 { rows += 1; run = -SPACE }
+        run = run + SPACE + w
+        top = std.f32.max(top, run)
+    }
+    (rows, top)
+}
+
+test "words are set inside their area, stars stripped" {
+    let .Some(f) = ovid.Font.parse(from_base64(BOLD)) else { assert false; return }
+    let a = Area { x: 90.0, y: 240.0, w: 900.0, h: 1200.0 }
+    let w = set(f, "Films from *plain code* now", a, 400.0, true)
+    assert w.len() == 5 && w[2].hot && w[3].hot && !w[4].hot && w[2].text == "plain"
+    for x in w { assert x.x >= 89.0 && x.x + x.wide <= 991.0 && x.y - x.size * CAPS >= 239.0 && x.y <= 1441.0 }
+}
+
+test "a story is read, and a wrong key is refused" {
+    let s = std.json.decode<Story>("{\"shots\":[{\"kind\":\"count\",\"to\":61,\"unit\":\"fps\"}]}")?
+    assert s.size == "9:16" && s.shots[0].to == 61.0 && s.shots[0].beats == 0.0 && s.start < 0.0
+    let bad = try { let _ = std.json.decode<Story>("{\"shots\":[],\"sizes\":1}")?; false } catch { std.json.Bad { .. } => true }
+    assert bad
+}

@@ -1,0 +1,103 @@
+/// The program around a film: `film out.mp4`, or a look at it without a player.
+namespace ovid
+
+const HELP: str = "usage: <film> out.mp4 [--draft]        render the film
+       <film> out.png --at SECONDS     one frame
+       <film> out.png --sheet COUNT    that many frames side by side"
+
+/// What a film's `main` calls. It reads the program's arguments, draws what
+/// they ask for and says on stderr how long it took.
+pub fn run<F: Film + std.Shareable>(film: F, move sound: Option<ovid.mp4.Sound>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError } {
+    let out = std.sys.Env.arg(0u64) ?? ""
+    let how = std.sys.Env.arg(1u64) ?? ""
+    let number = seconds(std.sys.Env.arg(2u64) ?? "0")
+    let s = Film.spec(film)
+    let began = std.perf.now_ns()
+    if out == "" || out.starts_with("-") {
+        std.sys.Stdio.eprintln(HELP)
+        return
+    }
+    if how == "--at" {
+        let c = Canvas.new(s.w, s.h)
+        frame(film, s, (number * s.fps.to_f64() + 0.5).to_u64(), mut c, mut Blur.new())
+        std.sys.Fs.write(out, ovid.png.write(c.px, s.w, s.h))?
+        return
+    }
+    if how == "--sheet" {
+        let count = std.num.max(number.to_u64(), 1)
+        let frames = Vec.new<u64>()
+        for i in 0..count { frames.push((s.frames() - 1) * (2 * i + 1) / (2 * count)) }
+        let (px, w, h) = sheet(film, s, frames, 4, 4)
+        std.sys.Fs.write(out, ovid.png.write(px, w, h))?
+        return
+    }
+    if how == "--draft" {
+        s.moments = 1
+        s.quality = 28
+        s.fps = std.num.min(s.fps, 30)
+    }
+    let file = render_as(film, s, move sound)
+    let took = (std.perf.now_ns() - began).to_f64() / 1.0e9
+    std.sys.Fs.write(out, file)?
+    let n = s.frames()
+    std.sys.Stdio.eprintln("${out}: ${s.w}x${s.h}, ${n} frames, ${file.len() / 1024} KB in ${(took * 1000.0).to_u64()} ms, ${(n.to_f64() / took).to_u64()} frames a second")
+}
+
+/// "2.5" as a number; anything else is 0.
+fn seconds(s: str) -> f64 {
+    let whole: f64 = 0.0
+    let part: f64 = 0.0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 46 { part = 1.0 }
+        if b < 48 || b > 57 { continue }
+        let d = (b - 48).to_f64()
+        if part > 0.0 {
+            part = part / 10.0
+            whole = whole + d * part
+        } else { whole = whole * 10.0 + d }
+    }
+    whole
+}
+
+/// These frames on one picture, `across` in a row, each at one `part`th of its
+/// width.
+pub fn sheet<F: Film + std.Shareable>(f: F, s: Spec, frames: [u64], across: u64, part: u64) -> (Vec<u32>, u64, u64) needs { std.tasks.Tasks } requires across > 0 && part > 0 && frames.len() > 0 {
+    let tw = s.w / part
+    let th = s.h / part
+    let tiles = std.tasks.for_n_bounded(frames.len(), std.tasks.Tasks.width(), { i =>
+        let c = Canvas.new(s.w, s.h)
+        frame(f, s, frames[i], mut c, mut Blur.new())
+        shrunk(c.px, s.w, tw, th, part)
+    })
+    let w = tw * across + (across - 1) * 4
+    let rows = (frames.len() + across - 1) / across
+    let h = rows * th + (rows - 1) * 4
+    let px = Vec.filled<u32>(w * h, 0xFF808080)
+    for n in 0..tiles.len() {
+        let x = n % across * (tw + 4)
+        let y = n / across * (th + 4)
+        for r in 0..th { for q in 0..tw { px[(y + r) * w + x + q] = tiles[n][r * tw + q] } }
+    }
+    (px, w, h)
+}
+
+/// A picture of `w` by `h`, every pixel the mean of `part` by `part`.
+@overflow(wrap)
+fn shrunk(px: [u32], step: u64, w: u64, h: u64, part: u64) -> Vec<u32> {
+    let out = Vec.with_capacity<u32>(w * h)
+    let all = (part * part).to_u32()
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b) = (all / 2, all / 2, all / 2)
+            for v in 0..part { for u in 0..part {
+                let p = px[(y * part + v) * step + x * part + u]
+                r += (p >> 16) & 255
+                g += (p >> 8) & 255
+                b += p & 255
+            } }
+            out.push(0xFF000000 | ((r / all) << 16) | ((g / all) << 8) | (b / all))
+        }
+    }
+    out
+}

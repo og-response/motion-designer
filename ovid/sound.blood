@@ -1,0 +1,203 @@
+/// Sound as functions of time, like the picture: `Mix.add` lays anything that
+/// can say how loud it is at a moment onto a stereo track.
+namespace ovid
+
+pub struct Mix {
+    rate: u64
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+pub fn Mix.new(seconds: f32) -> Mix {
+    let n = (seconds * 48000.0).to_u64()
+    Mix { rate: 48000, left: Vec.filled<f32>(n, 0.0f32), right: Vec.filled<f32>(n, 0.0f32) }
+}
+
+/// Add a sound that starts at `at` and lasts `long` seconds. `f` gives its
+/// wave, -1 to 1, from the time since it began. `pan` goes from -1, left, to 1.
+pub fn Mix.add(mut m: Mix, at: f32, long: f32, gain: f32, pan: f32, f: |f32| -> f32) {
+    let rate = m.rate.to_f32()
+    let from = (std.f32.max(at, 0.0) * rate).to_u64()
+    let to = std.num.min(from + (long * rate).to_u64(), m.left.len())
+    let turn = (std.f32.clamp(pan, -1.0, 1.0) + 1.0) * 0.7853982
+    let l = turn.cos() * gain * 1.4142135
+    let r = turn.sin() * gain * 1.4142135
+    for i in from..to {
+        let t = (i - from).to_f32() / rate
+        // A few samples in and out, so nothing clicks.
+        let edge = std.f32.min(std.f32.min(t, long - t) * 1000.0, 1.0)
+        let v = f(t) * edge
+        m.left[i] = m.left[i] + v * l
+        m.right[i] = m.right[i] + v * r
+    }
+}
+
+/// Lay another track, or a part of a song, on this one.
+pub fn Mix.lay(mut m: Mix, other: Mix, at: f32, gain: f32) {
+    let from = (at * m.rate.to_f32()).to_u64()
+    for i in 0..other.left.len() {
+        if from + i >= m.left.len() { break }
+        m.left[from + i] = m.left[from + i] + other.left[i] * gain
+        m.right[from + i] = m.right[from + i] + other.right[i] * gain
+    }
+}
+
+/// `long` seconds of a track from `from` on. Past its end there is silence.
+pub fn Mix.part(m: Mix, from: f32, long: f32) -> Mix {
+    let rate = m.rate.to_f32()
+    let at = (std.f32.max(from, 0.0) * rate + 0.5).to_u64()
+    let n = (long * rate + 0.5).to_u64()
+    let out = Mix { rate: m.rate, left: Vec.with_capacity<f32>(n), right: Vec.with_capacity<f32>(n) }
+    for i in at..at + n {
+        // A few samples in, so a cut into the music does not click.
+        let edge = std.f32.min((i - at).to_f32() / 64.0, 1.0)
+        out.left.push(if i < m.left.len() { m.left[i] * edge } else { 0.0 })
+        out.right.push(if i < m.right.len() { m.right[i] * edge } else { 0.0 })
+    }
+    out
+}
+
+/// Let the last `long` seconds die away.
+pub fn Mix.fade(mut m: Mix, long: f32) {
+    let n = std.num.min((long * m.rate.to_f32()).to_u64(), m.left.len())
+    let from = m.left.len() - n
+    for i in 0..n {
+        let k = 1.0 - i.to_f32() / n.to_f32()
+        m.left[from + i] = m.left[from + i] * k * k
+        m.right[from + i] = m.right[from + i] * k * k
+    }
+}
+
+/// A room: what was heard comes back every `every` seconds, `keep` as loud,
+/// and crosses to the other side.
+pub fn Mix.echo(mut m: Mix, every: f32, keep: f32) {
+    let d = (every * m.rate.to_f32()).to_u64()
+    for i in d..m.left.len() {
+        let l = m.left[i - d]
+        let r = m.right[i - d]
+        m.left[i] = m.left[i] + r * keep
+        m.right[i] = m.right[i] + l * keep
+    }
+}
+
+/// Take away what is above `hz`.
+pub fn Mix.soften(mut m: Mix, hz: f32) {
+    let k = 1.0 - (-6.2831855 * hz / m.rate.to_f32()).exp()
+    let (l1, l2, r1, r2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    for i in 0..m.left.len() {
+        l1 = l1 + (m.left[i] - l1) * k
+        l2 = l2 + (l1 - l2) * k
+        r1 = r1 + (m.right[i] - r1) * k
+        r2 = r2 + (r1 - r2) * k
+        m.left[i] = l2
+        m.right[i] = r2
+    }
+}
+
+/// Bring the loudest moment to `peak`, bending the few that stick out.
+pub fn Mix.master(mut m: Mix, drive: f32, peak: f32) {
+    let most: f32 = 0.0001
+    for i in 0..m.left.len() {
+        m.left[i] = (m.left[i] * drive).tanh()
+        m.right[i] = (m.right[i] * drive).tanh()
+        most = std.f32.max(most, std.f32.max(std.f32.abs(m.left[i]), std.f32.abs(m.right[i])))
+    }
+    let k = peak / most
+    for i in 0..m.left.len() {
+        m.left[i] = m.left[i] * k
+        m.right[i] = m.right[i] * k
+    }
+}
+
+/// The track as the sound of a film.
+pub fn Mix.encode(m: Mix) -> ovid.mp4.Sound needs { std.tasks.Tasks } { ovid.aac.encode(m.left, m.right, m.rate) }
+
+// ---- Voices, for `Mix.add` ----
+
+pub fn sine(t: f32, hz: f32) -> f32 { (t * hz * 6.2831855).sin() }
+
+/// A bright wave built from `n` overtones, so nothing folds back.
+pub fn saw(t: f32, hz: f32, n: u64) -> f32 {
+    let v: f32 = 0.0
+    for k in 1..n + 1 { v = v + (t * hz * 6.2831855 * k.to_f32()).sin() / k.to_f32() }
+    v * 0.6366198
+}
+
+/// Noise that is the same every time.
+pub fn hiss(t: f32) -> f32 { chance((t * 48000.0 + 0.5).to_u64() + 77777) * 2.0 - 1.0 }
+
+/// A drum: a tone that falls from `high` to `low` hertz, gone after `long`.
+pub fn drum(t: f32, high: f32, low: f32, long: f32) -> f32 {
+    // The phase is the integral of the falling pitch.
+    let phase = low * t + (high - low) * 0.03 * (1.0 - (-t / 0.03).exp())
+    (phase * 6.2831855).sin() * (-t * 5.0 / long).exp()
+}
+
+/// How loud a struck string is `t` after the stroke.
+pub fn fall(t: f32, long: f32) -> f32 { (-t * 5.0 / long).exp() }
+
+/// Hertz of a note counted in half tones from A at 440.
+pub fn note(n: i32) -> f32 { 440.0 * std.f32.pow(2.0, n.to_f32() / 12.0) }
+
+// ---- Files ----
+
+/// A WAV file as a track: 16-bit or float samples, one channel or two, at
+/// 48000 or 44100 a second.
+pub fn Mix.from_wav(d: [u8]) -> Option<Mix> {
+    if d.len() < 44 || little(d, 0) != 0x46464952 || little(d, 8) != 0x45564157 { return .None }
+    let at: u64 = 12
+    let (kind, channels, rate, bits) = (0u32, 0u64, 0u64, 0u32)
+    while at + 8 <= d.len() {
+        let name = little(d, at)
+        let size = std.num.min(little(d, at + 4).to_u64(), d.len() - at - 8)
+        let body = at + 8
+        if name == 0x20746D66 && size >= 16 {
+            kind = little(d, body) & 0xFFFF
+            channels = (little(d, body) >> 16).to_u64()
+            rate = little(d, body + 4).to_u64()
+            bits = little(d, body + 12) >> 16
+            // The extended kind says at its end what the samples are.
+            if kind == 0xFFFE && size >= 26 { kind = little(d, body + 24) & 0xFFFF }
+        }
+        if name == 0x61746164 {
+            let float = kind == 3 && bits == 32
+            if !(float || kind == 1 && bits == 16) || channels == 0 || channels > 2 || rate != 48000 && rate != 44100 { return .None }
+            let wide = (bits / 8).to_u64()
+            let m = Mix { rate, left: Vec.new<f32>(), right: Vec.new<f32>() }
+            for i in 0..size / (wide * channels) {
+                let p = body + i * wide * channels
+                let q = p + (channels - 1) * wide
+                m.left.push(sample(d, p, float))
+                m.right.push(sample(d, q, float))
+            }
+            return .Some(m)
+        }
+        at = body + size + size % 2
+    }
+    .None
+}
+
+fn little(d: [u8], at: u64) -> u32 { d[at].to_u32() | (d[at + 1].to_u32() << 8) | (d[at + 2].to_u32() << 16) | (d[at + 3].to_u32() << 24) }
+
+fn sample(d: [u8], at: u64, float: bool) -> f32 {
+    if float { return std.f32.from_bits(little(d, at)) }
+    let v = d[at].to_i32() | (d[at + 1].to_i32() << 8)
+    (if v >= 32768 { v - 65536 } else { v }).to_f32() / 32768.0
+}
+
+test "the loudest noise fits a decoder's frame" {
+    let m = Mix.new(0.5)
+    m.add(0.0, 0.5, 1.0, 0.0, { t => hiss(t) * 4.0 })
+    let s = provide { std.tasks.PoolTasks } { m.encode() }
+    assert s.frames.len() == 25 && s.length == 24000
+    for f in s.frames { assert f.len() <= 1536 }
+}
+
+test "a sound starts when told and stays on its side" {
+    let m = Mix.new(1.0)
+    m.add(0.5, 0.2, 1.0, -1.0, { t => sine(t, 440.0) })
+    for i in 0u64..24000 { assert m.left[i] == 0.0 }
+    let (l, r) = (0.0f32, 0.0f32)
+    for i in 24000u64..33600 { l = std.f32.max(l, m.left[i]); r = std.f32.max(r, std.f32.abs(m.right[i])) }
+    assert l > 1.0 && r < 0.001
+}

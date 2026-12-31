@@ -1,0 +1,140 @@
+/// A solid ring with light on it, whole or flying apart.
+namespace ovid
+
+const TURN: f32 = 6.2831855
+
+/// The colours of a solid, as `hex` takes them.
+@derive(Copy)
+pub struct Skin {
+    /// Where no light comes, and where the lamp shines.
+    dark: u32
+    main: u32
+    /// The light from behind, seen on the edge, and the glint of the lamp.
+    edge: u32
+    glint: u32
+}
+
+@derive(Copy)
+pub struct Ring {
+    x: f32
+    y: f32
+    /// From the middle to the middle of the tube; the outside is 1.36 of it.
+    size: f32
+    spin: f32 = 0.0
+    tilt: f32 = 0.0
+    /// 0 is whole; at 1 its faces are far out.
+    open: f32 = 0.0
+    /// Faces around.
+    fine: u64 = 60
+}
+
+/// One face before it is known which is in front.
+@derive(Copy)
+struct Tile { at: [(f32, f32); 4], color: Color }
+
+/// The sines and cosines of each step around a circle: its middle, and a
+/// little before its start and after its end.
+@derive(Copy)
+struct Step { sin: f32, cos: f32, sin0: f32, cos0: f32, sin1: f32, cos1: f32 }
+
+fn steps(n: u64, grow: f32) -> Vec<Step> {
+    let long = TURN / n.to_f32()
+    let out = Vec.with_capacity<Step>(n)
+    for i in 0..n {
+        let mid = (i.to_f32() + 0.5) * long
+        let (a, b) = (mid - grow * long, mid + grow * long)
+        out.push(Step { sin: mid.sin(), cos: mid.cos(), sin0: a.sin(), cos0: a.cos(), sin1: b.sin(), cos1: b.cos() })
+    }
+    out
+}
+
+/// Spin and then tilt, as one.
+@derive(Copy)
+struct Turned { x: Vec3, y: Vec3, z: Vec3 }
+
+@inline(always)
+fn Turned.at(m: Turned, x: f32, y: f32, z: f32) -> Vec3 {
+    at3(m.x.x * x + m.y.x * y + m.z.x * z, m.x.y * x + m.y.y * y + m.z.y * z, m.x.z * x + m.y.z * y + m.z.z * z)
+}
+
+/// A point of the ring, from the angles around it and around its tube.
+@inline(always)
+fn Turned.on_tube(m: Turned, su: f32, cu: f32, sv: f32, cv: f32) -> Vec3 {
+    let r = 1.0 + THICK * cv
+    m.at(r * cu, r * su, THICK * sv)
+}
+
+pub fn Canvas.ring(mut c: Canvas, r: Ring, skin: Skin) {
+    if c.stage == Stage.Again { return }
+    let around = r.fine
+    let across = r.fine * 5 / 12
+    let whole = r.open < 0.001
+    let grow: f32 = if whole { 0.53 } else { 0.5 }
+    let us = steps(around, grow)
+    let vs = steps(across, grow)
+    let m = Turned { x: at3(1.0, 0.0, 0.0).spin(r.spin).tilt(r.tilt), y: at3(0.0, 1.0, 0.0).spin(r.spin).tilt(r.tilt), z: at3(0.0, 0.0, 1.0).spin(r.spin).tilt(r.tilt) }
+    let light = Light.of(skin)
+    let faces = Vec.with_capacity<Tile>(around * across)
+    let order = Vec.with_capacity<(f32, u32)>(around * across)
+    for i in 0..around {
+        let u = us[i]
+        for j in 0..across {
+            let v = vs[j]
+            let n = m.at(v.cos * u.cos, v.cos * u.sin, v.sin)
+            let mid = m.on_tube(u.sin, u.cos, v.sin, v.cos)
+            let out = if whole { 0.0 } else { r.open * (0.25 + 1.5 * chance(i * 97 + j)) }
+            let lift = at3(n.x * out, n.y * out, n.z * out)
+            let eye = at3(mid.x + lift.x, mid.y + lift.y, mid.z + lift.z + LENS)
+            // Seen from behind: the ring's own front hides it.
+            if whole && n.x * eye.x + n.y * eye.y + n.z * eye.z > 0.0 { continue }
+            let corner = [m.on_tube(u.sin0, u.cos0, v.sin0, v.cos0), m.on_tube(u.sin1, u.cos1, v.sin0, v.cos0), m.on_tube(u.sin1, u.cos1, v.sin1, v.cos1), m.on_tube(u.sin0, u.cos0, v.sin1, v.cos1)]
+            let at: [(f32, f32); 4] = [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+            let seen = true
+            for q in 0..4 {
+                let p = corner[q]
+                if at3(p.x + lift.x, p.y + lift.y, p.z + lift.z).seen(LENS) is .Some((sx, sy, _)) { at[q] = (r.x + sx * r.size, r.y + sy * r.size) } else { seen = false }
+            }
+            if !seen { continue }
+            order.push((eye.z, faces.len().to_u32()))
+            faces.push(Tile { at, color: light.on(n, eye, 0.5 + 0.5 * v.cos) })
+        }
+    }
+    // The farthest first.
+    std.slice.sort_by(mut order, { p, q => if p.0 > q.0 { std.Ordering.Less } else if p.0 < q.0 { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let from = c.take.faces.len()
+    for (_, k) in order {
+        let f = faces[k.to_u64()]
+        c.face(f.at, f.color)
+    }
+    c.add_faces(from)
+}
+
+/// A skin's colours, read once.
+@derive(Copy)
+struct Light { dark: Color, main: Color, edge: Color, glint: Color }
+
+fn Light.of(s: Skin) -> Light { Light { dark: hex(s.dark), main: hex(s.main), edge: hex(s.edge), glint: hex(s.glint) } }
+
+/// The colour of a face that looks along `n`, seen along `eye`: a lamp above on
+/// the left, its glint, and a pale light from behind that draws the edge.
+/// `open` is 0 inside the ring, where little light comes, and 1 outside.
+fn Light.on(skin: Light, n: Vec3, eye: Vec3, open: f32) -> Color {
+    let sun = at3(-0.45, -0.72, -0.53)
+    let l = (eye.x * eye.x + eye.y * eye.y + eye.z * eye.z).sqrt()
+    let v = at3(-eye.x / l, -eye.y / l, -eye.z / l)
+    let h = at3(sun.x + v.x, sun.y + v.y, sun.z + v.z)
+    let hl = (h.x * h.x + h.y * h.y + h.z * h.z).sqrt()
+    let lit = std.f32.max(n.x * sun.x + n.y * sun.y + n.z * sun.z, 0.0) * (0.45 + 0.55 * open)
+    // The 32nd power, five squarings.
+    let glint = std.f32.max((n.x * h.x + n.y * h.y + n.z * h.z) / hl, 0.0)
+    for _i in 0..5 { glint = glint * glint }
+    let edge = 1.0 - std.f32.abs(n.x * v.x + n.y * v.y + n.z * v.z)
+    let back = std.f32.max(n.x * 0.62 + n.y * 0.42 + n.z * 0.3, 0.0) * edge * edge
+    let base = skin.dark.mix(skin.main, std.f32.min(lit * 1.45 + 0.05, 1.0))
+    base.mix(skin.edge, std.f32.min(back * 1.1, 0.85)).mix(skin.glint, std.f32.min(glint, 1.0))
+}
+
+const LENS: f32 = 4.2
+
+/// Half the tube's width, in parts of the ring's.
+const THICK: f32 = 0.36

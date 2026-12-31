@@ -1,0 +1,167 @@
+/// Reading what a story names: its music and its pictures. WAV and PNG are read
+/// here; for anything else, and for WAV of other kinds, ffmpeg is asked, if the
+/// machine has it.
+namespace ovid_studio
+
+/// The most a track or a picture may take once it is opened.
+const ROOM: u64 = 600000000
+
+/// Where a file named in a story is: beside the story, unless its path is whole.
+fn beside(home: str, path: str) -> str { if home == "" || is_whole(path) { path.clone() } else { std.path.join_in(std.path.host_flavor(), home, path) } }
+
+/// Whether a path says by itself where it is: from the root, or from a drive.
+fn is_whole(path: str) -> bool { path.starts_with("/") || path.starts_with("\\") || (path.len() > 1 && path.byte(1) == 58) }
+
+test "a whole path is left as it is" {
+    for p in ["C:/a/b.mp3", "c:\\a\\b.mp3", "/a/b.mp3", "\\\\pc\\a.mp3"] { assert beside("D:/film", p) == p }
+    assert beside("", "b.mp3") == "b.mp3"
+    assert is_whole(beside("D:/film", "a/b.mp3")) && beside("D:/film", "a/b.mp3").ends_with("b.mp3")
+}
+
+fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Wrong } {
+    match try std.sys.Fs.read(path) {
+        .Ok(d) => d
+        .Err(_) => fail Wrong { why: "cannot read ${path}" }
+    }
+}
+
+fn through_ffmpeg(path: str, args: [str]) -> Vec<u8> needs { std.sys.Process } fails { Wrong } {
+    let cmd = std.sys.command("ffmpeg")
+    for a in ["-v", "error", "-nostdin", "-i"] { cmd.args.push(a.clone()) }
+    cmd.args.push(path.clone())
+    for a in args { cmd.args.push(a.clone()) }
+    match try std.sys.run_bytes(cmd, ROOM) {
+        .Ok(out) => {
+            if out.stdout.is_empty() { fail Wrong { why: "ffmpeg cannot open ${path}" } }
+            out.stdout
+        }
+        .Err(_) => fail Wrong { why: "${path} is not a WAV or PNG that Ovid reads itself, and there is no ffmpeg on this machine to open it" }
+    }
+}
+
+fn open_music(path: str) -> ovid.Mix needs { std.sys.Fs, std.sys.Process } fails { Wrong } {
+    let d = read_file(path)?
+    if ovid.Mix.from_wav(d) is .Some(m) { return m }
+    let wav = through_ffmpeg(path, ["-vn", "-map", "0:a:0", "-ar", "44100", "-ac", "2", "-c:a", "pcm_s16le", "-f", "wav", "-"])?
+    let .Some(m) = ovid.Mix.from_wav(wav) else { fail Wrong { why: "there is no sound in ${path}" } }
+    m
+}
+
+fn open_picture(path: str) -> ovid.Image needs { std.sys.Fs, std.sys.Process } fails { Wrong } {
+    let d = read_file(path)?
+    if ovid.png.read(d) is .Some(i) { return i }
+    let png = through_ffmpeg(path, ["-frames:v", "1", "-pix_fmt", "rgba", "-c:v", "png", "-f", "image2pipe", "-"])?
+    let .Some(i) = ovid.png.read(png) else { fail Wrong { why: "there is no picture in ${path}" } }
+    i
+}
+
+/// The film a story tells, with its sound, and the story: a brief, which has no
+/// shots of its own, is made into one.
+fn tell(text: str, home: str) -> (Film, Option<ovid.Mix>, Story) needs { std.sys.Fs, std.sys.Process } fails { Wrong } {
+    let (s, spare) = if has_shots(text) {
+        match try std.json.decode<Story>(text) {
+            .Ok(s) => (s, Vec.new<u64>())
+            .Err(e) => fail Wrong { why: "the story is not right: ${e.format_in(text)}. Its fields are in the guide" }
+        }
+    } else {
+        match try std.json.decode<Brief>(text) {
+            .Ok(b) => b.story()?
+            .Err(e) => fail Wrong { why: "the brief is not right: ${e.format_in(text)}. It has a name, a claim, and may have film, line, facts, images, music, size, resolution, colors; a story has shots" }
+        }
+    }
+    // So that the story means the same files wherever it is kept.
+    if is_whole(home) {
+        if s.music != "" { s.music = beside(home, s.music) }
+        for i in 0..s.shots.len() { if s.shots[i].image != "" { s.shots[i].image = beside(home, s.shots[i].image) } }
+    }
+    let track: Option<(ovid.Mix, ovid.Beats)> = .None
+    if s.music != "" {
+        let mix = open_music(beside(home, s.music))?
+        let heard = mix.beats()
+        track = .Some((move mix, move heard))
+    }
+    let film = plan(s, track, pictures_of(s, home)?)?
+    while spare.len() > 0 && (film.over > 0.0 || film.spec.length > LONGEST) {
+        s.without(spare.pop() ?? 0)
+        film = plan(s, track, pictures_of(s, home)?)?
+    }
+    let .Some((mix, _)) = track else { return (film, .None, s) }
+    let sound = mix.part(film.start, film.spec.length)
+    // If the track would go on, it dies away over the last beat.
+    if film.start + film.spec.length < mix.left.len().to_f32() / mix.rate.to_f32() - 0.1 { sound.fade(film.seconds(1.5)) }
+    (film, .Some(sound), s)
+}
+
+fn has_shots(text: str) -> bool { try { std.json.Cursor.new(text).opt_field("shots")? is .Some(_) } catch { std.json.Bad { .. } => true } }
+
+/// One place for each shot, filled where it has a picture.
+fn pictures_of(s: Story, home: str) -> Vec<Option<ovid.Image>> needs { std.sys.Fs, std.sys.Process } fails { Wrong } {
+    let out = Vec.new<Option<ovid.Image>>()
+    for shot in s.shots { out.push(if shot.image == "" { .None } else { .Some(open_picture(beside(home, shot.image))?) }) }
+    out
+}
+
+/// What was made of a story, for whoever told it.
+fn Film.told(f: Film) -> str {
+    let out = "${f.spec.w}x${f.spec.h}, ${tenth(f.spec.length)} s, ${tenth(f.beats.bpm)} beats a minute, ${f.end.to_u64()} beats\n"
+    if !f.beats.low.is_empty() { out.push("the film begins ${tenth(f.start)} s into the track; its drop is on beat ${f.drop.to_u64()}, at ${tenth(f.seconds(f.drop))} s\n") }
+    for i in 0..f.scenes.len() {
+        let s = f.scenes[i]
+        out.push("shot ${i + 1}: ${s.kind.word()}, beats ${tenth(s.from)} to ${tenth(s.from + s.long)}, ${tenth(f.seconds(s.from))} to ${tenth(f.seconds(s.from + s.long))} s${if s.from == f.drop && f.drop > 0.0 { ", the drop" } else { "" }}\n")
+    }
+    if f.notes.is_empty() { out.push("nothing to put right\n") } else {
+        out.push("to put right:\n")
+        for n in f.notes { out.push("- $n\n") }
+    }
+    out
+}
+
+fn Kind.word(k: Kind) -> str {
+    match k {
+        .Words => "words"
+        .Slam => "slam"
+        .Count => "count"
+        .List => "list"
+        .Image => "image"
+        .Code => "code"
+        .Ring => "ring"
+        .Wall => "wall"
+        .Name => "name"
+    }
+}
+
+/// What Ovid hears in a track.
+fn heard_in(path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Wrong } {
+    let m = open_music(path)?
+    let b = m.beats()
+    let out = "${tenth(m.left.len().to_f32() / m.rate.to_f32())} s, ${tenth(b.bpm)} beats a minute, the first bar begins at ${digits_of(b.first, 2)} s\nplaces where the music opens up, the strongest first:\n"
+    let n: u64 = 0
+    for d in m.drops(b) {
+        if n == 6 { break }
+        out.push("- ${digits_of(b.when(d.at), 2)} s: ${d.at.to_u64()} beats of music before it, strength ${digits_of(d.hard, 2)}\n")
+        n += 1
+    }
+    if n == 0 { out.push("- none, the track is even\n") }
+    out
+}
+
+/// Two or three moments of every shot on one picture, and what each shows.
+fn Film.look_over(f: Film) -> (Vec<u8>, str) needs { std.tasks.Tasks } {
+    let frames = Vec.new<u64>()
+    let says = ""
+    let each: [f32; 3] = if f.scenes.len() > 6 { [0.35, 0.9, -1.0] } else { [0.12, 0.5, 0.9] }
+    for i in 0..f.scenes.len() {
+        let s = f.scenes[i]
+        for part in each {
+            if part < 0.0 || frames.len() >= 24 { continue }
+            // Off the beat and past the first one, where things have landed.
+            let n = s.from + std.f32.min(std.f32.max((s.long * part).floor(), 1.0) + 0.45, s.long - if s.fuse { 0.4 } else { 0.1 })
+            frames.push((f.seconds(n) * f.spec.fps.to_f32()).to_u64())
+            says.push("${frames.len()}: shot ${i + 1} at beat ${tenth(n - s.from)}; ")
+        }
+    }
+    let quick = f.spec
+    quick.moments = 1
+    let (px, w, h) = ovid.sheet(f, quick, frames, if f.h > f.w { 6 } else { 3 }, (5.0 * f.u).round().to_u64())
+    (ovid.png.write(px, w, h), "frames, left to right and down: ${says}")
+}

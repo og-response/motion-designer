@@ -1,0 +1,206 @@
+[
+ {
+  "name": "ovid_film",
+  "title": "A film in one call",
+  "description": "A finished vertical video (MP4) from a name, one claim and a few facts, cut to the beats of a track. Ovid picks the shots, their length and all sizes, renders in 2 to 10 seconds, and returns moments of the film on one picture: look at it, and call again with other words if one is wrong. Needs no guide. Say only what is true of the subject.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "film": {
+     "type": "string",
+     "enum": [
+      "promo",
+      "release",
+      "announcement"
+     ],
+     "description": "promo (the default) opens on the claim, release on the name, announcement is short and calm."
+    },
+    "name": {
+     "type": "string",
+     "description": "What it is about; the film ends on it. For a release with its version."
+    },
+    "claim": {
+     "type": "string",
+     "description": "The one thing the film says, 3 to 7 words. A word between *stars* stands out."
+    },
+    "line": {
+     "type": "string",
+     "description": "A few words under the name at the end: what it is, or where to get it."
+    },
+    "facts": {
+     "type": "array",
+     "maxItems": 8,
+     "items": {
+      "type": "string"
+     },
+     "description": "Up to 8, each of 1 to 4 words. One that begins with a number (\"300 frames a second\", \"99.9% uptime\") climbs to it."
+    },
+    "images": {
+     "type": "array",
+     "maxItems": 4,
+     "items": {
+      "type": "string"
+     },
+     "description": "Whole paths of screenshots or pictures, the strongest first: it comes on the drop."
+    },
+    "music": {
+     "type": "string",
+     "description": "The whole path of a track the user may use. Without it the film is silent."
+    },
+    "size": {
+     "type": "string",
+     "enum": [
+      "9:16",
+      "16:9",
+      "1:1",
+      "4:5"
+     ]
+    },
+    "resolution": {
+     "type": "string",
+     "enum": [
+      "1080p",
+      "1440p",
+      "4k"
+     ],
+     "description": "1080p is the default and what phones show."
+    },
+    "colors": {
+     "type": "object",
+     "description": "dark, light and accent as #RRGGBB.",
+     "properties": {
+      "dark": {
+       "type": "string"
+      },
+      "light": {
+       "type": "string"
+      },
+      "accent": {
+       "type": "string"
+      }
+     },
+     "additionalProperties": false
+    },
+    "out": {
+     "type": "string",
+     "description": "The whole path of the film to write, ending in .mp4. Its story is saved beside it."
+    },
+    "replace": {
+     "type": "boolean",
+     "description": "Allow writing over a film that is there already."
+    }
+   },
+   "required": [
+    "name",
+    "claim",
+    "out"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "ovid_guide",
+  "title": "How to write a story",
+  "description": "How a story is written shot by shot: its fields, the nine kinds of shots, and what makes a film good. Read this once before the first ovid_look; ovid_film does not need it.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {},
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "ovid_listen",
+  "title": "Listen to a track",
+  "description": "The tempo of a music file and the places where it opens up (its drops), strongest first. Ovid finds the drop for a film by itself; use this to choose between tracks or places.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "music": {
+     "type": "string",
+     "description": "The whole path of a sound or video file."
+    }
+   },
+   "required": [
+    "music"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "ovid_look",
+  "title": "Look at a story",
+  "description": "Moments of every shot of a story on one picture, the beats and seconds of each shot, and what to put right (words too small, too little time to read, no fitting drop). Takes a second or two and writes no file. Do this before ovid_make and look at the picture.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "story": {
+     "type": "object",
+     "description": "The story itself: size, music, colors, shots. Its fields are in ovid_guide."
+    },
+    "file": {
+     "type": "string",
+     "description": "Instead of story: the whole path of a JSON file with the story."
+    }
+   },
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "openWorldHint": false
+  }
+ },
+ {
+  "name": "ovid_make",
+  "title": "Make the film",
+  "description": "Render a story to an MP4 (H.264 and AAC, 60 frames a second) on this machine. 2 to 3 seconds for a film of 20 with an NVIDIA card, 5 to 10 without, three times that in 4K. The story is saved beside the film as NAME.story.json.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "story": {
+     "type": "object",
+     "description": "The story itself: size, music, colors, shots. Its fields are in ovid_guide."
+    },
+    "file": {
+     "type": "string",
+     "description": "Instead of story: the whole path of a JSON file with the story."
+    },
+    "out": {
+     "type": "string",
+     "description": "The whole path of the film to write, ending in .mp4."
+    },
+    "draft": {
+     "type": "boolean",
+     "description": "A rough one in a second or two: 30 frames a second, no motion blur."
+    },
+    "replace": {
+     "type": "boolean",
+     "description": "Allow writing over a file that is there already."
+    }
+   },
+   "required": [
+    "out"
+   ],
+   "additionalProperties": false
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
+  }
+ }
+]

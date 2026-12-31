@@ -1,0 +1,61 @@
+/// Colours, and what a shape is filled with.
+namespace ovid
+
+/// Red, green and blue from 0 to 1, as screens take them, and how solid it is.
+@derive(Copy, Show)
+pub struct Color {
+    r: f32
+    g: f32
+    b: f32
+    a: f32
+}
+
+/// A colour from its web number: `hex(0xFF6A3D)`.
+pub fn hex(v: u32) -> Color {
+    Color { r: ((v >> 16) & 255).to_f32() / 255.0, g: ((v >> 8) & 255).to_f32() / 255.0, b: (v & 255).to_f32() / 255.0, a: 1.0 }
+}
+
+pub fn gray(v: f32) -> Color { Color { r: v, g: v, b: v, a: 1.0 } }
+
+/// From hue in turns, saturation and lightness.
+pub fn hsl(h: f32, s: f32, l: f32) -> Color {
+    let c = (1.0 - std.f32.abs(2.0 * l - 1.0)) * s
+    let f = (h - h.floor()) * 6.0
+    let x = c * (1.0 - std.f32.abs(f - (f / 2.0).floor() * 2.0 - 1.0))
+    let m = l - c / 2.0
+    let (r, g, b) = if f < 1.0 { (c, x, 0.0f32) } else if f < 2.0 { (x, c, 0.0f32) } else if f < 3.0 { (0.0f32, c, x) }
+        else if f < 4.0 { (0.0f32, x, c) } else if f < 5.0 { (x, 0.0f32, c) } else { (c, 0.0f32, x) }
+    Color { r: r + m, g: g + m, b: b + m, a: 1.0 }
+}
+
+/// The same colour, `a` as solid.
+pub fn Color.fade(c: Color, a: f32) -> Color { Color { a: c.a * a, ..c } }
+
+pub fn Color.mix(a: Color, b: Color, t: f32) -> Color {
+    let k = std.f32.clamp(t, 0.0, 1.0)
+    Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k }
+}
+
+/// What a shape is filled with. Points are in the shape's own coordinates.
+@derive(Copy)
+pub enum Paint {
+    Flat { color: Color }
+    /// From `a` at (x0, y0) to `b` at (x1, y1).
+    Linear { x0: f32, y0: f32, x1: f32, y1: f32, a: Color, b: Color }
+    /// From `a` in the middle to `b` at distance `r`.
+    Radial { x: f32, y: f32, r: f32, a: Color, b: Color }
+}
+
+pub fn flat(c: Color) -> Paint { Paint.Flat { color: c } }
+pub fn linear(x0: f32, y0: f32, x1: f32, y1: f32, a: Color, b: Color) -> Paint { Paint.Linear { x0, y0, x1, y1, a, b } }
+pub fn radial(x: f32, y: f32, r: f32, a: Color, b: Color) -> Paint { Paint.Radial { x, y, r, a, b } }
+
+/// How a colour meets what is under it.
+@derive(Copy, Eq, Show)
+pub enum Blend {
+    Over
+    /// Light on light: glows, sparks, beams.
+    Add
+    Screen
+    Multiply
+}

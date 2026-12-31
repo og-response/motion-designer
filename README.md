@@ -53,6 +53,14 @@ Also in the folder: [Oryn showreel](examples/oryn-reel), a 60 s cut created with
 The [Lomi showreel](examples/lomi-reel) is a 30 s cut of the Lomi desktop app, made in a Claude Code session with
 [HyperFrames](https://github.com/heygen-com/hyperframes) rather than the skill.
 
+## Ovid
+
+[Ovid](ovid) is the other way to a film, for when it has to be there in seconds: a native program written in Blood, with
+its own rasterizer, H.264 and AAC encoders and MP4 writer. It takes a name, a claim, some facts and a track, or a short
+story in JSON, and lays the shots on the track's beats. A vertical film of 20 seconds, 1080 × 1920 at 60 frames a second,
+takes about two seconds with an NVIDIA card and about seven without. It is a program and a skill of its own, built from
+[its folder](ovid): the commands below install ogorama only.
+
 ## Install
 
 As a skill, where the command is `/ogorama`:
@@ -168,6 +176,7 @@ evals/           behaviour evals for claude plugin eval
 examples/        Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
 docs/launch-film the skill's own film
 docs/showreel    the skill's showreel
+ovid/            Ovid: films natively, in Blood, with a skill and an MCP server of its own
 site/            the site, published to designer.ostinos.com by .github/workflows/pages.yml
 ```
 
@@ -214,7 +223,7 @@ reason.
 
 ## License
 
-MIT for the skill, the templates and the example films' code. Rolyn, Oryn and Lomi are real apps by the author;
+MIT for the skill, Ovid, the templates and the example films' code. Rolyn, Oryn and Lomi are real apps by the author;
 Appname in the story film, the race in Lights Out and the car and the beast in Behind You are made up. Brand logos in
 the Rolyn example belong to their owners. Music: "Digital Clouds" by Alejandro Magaña (Mixkit License) in Rolyn, "Ethereal Pulse" by Surf House Productions (CC BY 4.0) in
 Oryn, and original ACE-Step tracks in the story film, the skill's own film and its showreel. The Lomi showreel has an original

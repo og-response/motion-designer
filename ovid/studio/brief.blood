@@ -1,0 +1,211 @@
+/// A film from a few facts: whoever tells it says what it is about, and the
+/// shots, their order, their length and their sizes follow from that.
+namespace ovid_studio
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+struct Brief {
+    /// "promo", "release" or "announcement".
+    film: str = "promo"
+    name: str
+    claim: str
+    line: str = ""
+    facts: Vec<str> = Vec.new<str>()
+    images: Vec<str> = Vec.new<str>()
+    size: str = "9:16"
+    resolution: str = "1080p"
+    music: str = ""
+    start: f32 = -1.0
+    bpm: f32 = 120.0
+    quality: u64 = 21
+    colors: Colors = Colors {}
+}
+
+/// The longest film a brief makes, in seconds: past it, shots that say nothing
+/// of their own go.
+const LONGEST: f32 = 26.0
+
+/// The story for a brief, and which of its shots may go, the first to go last.
+fn Brief.story(b: Brief) -> (Story, Vec<u64>) fails { Wrong } {
+    let kind = if b.film == "" { "promo" } else { b.film.clone() }
+    if kind != "promo" && kind != "release" && kind != "announcement" { fail Wrong { why: "the film is a \"promo\", a \"release\" or an \"announcement\", not \"${b.film}\"" } }
+    if b.name.trim() == "" { fail Wrong { why: "the film needs a \"name\" to end on" } }
+    if b.claim.trim() == "" { fail Wrong { why: "the film needs a \"claim\": the one thing it says" } }
+    if b.facts.len() > 8 { fail Wrong { why: "at most 8 facts: a viewer keeps three" } }
+    if b.images.len() > 4 { fail Wrong { why: "at most 4 images" } }
+    let shots = Vec.new<Shot>()
+    let spare = Vec.new<u64>()
+    // One fact with a number may climb; the others are said.
+    let number: Option<Shot> = .None
+    let points = Vec.new<str>()
+    for f in b.facts {
+        if f.trim() == "" { continue }
+        if number is .None && kind != "announcement" { number = counted(f); if number is .Some(_) { continue } }
+        points.push(f.trim())
+    }
+
+    if kind == "release" { shots.push(Shot { kind: "words", text: starred(b.name) }) }
+    else { for t in halves(b.claim) { shots.push(Shot { kind: "words", text: starred(t) }) } }
+
+    // The drop answers what came before it with the strongest there is.
+    let next: u64 = 0
+    let at = shots.len()
+    if !b.images.is_empty() { shots.push(Shot { kind: "image", image: b.images[0].clone(), drop: true }) }
+    else if kind == "release" { shots.push(Shot { kind: "words", text: starred(b.claim), drop: true }) }
+    else if number is .Some(_) {}
+    else if points.len() > 0 { shots.push(Shot { kind: "words", text: starred(points[0]), drop: true }); next = 1 }
+    else { shots.push(Shot { kind: "ring", drop: true }) }
+    if kind == "release" && !b.images.is_empty() { for t in halves(b.claim) { shots.push(Shot { kind: "words", text: starred(t) }) } }
+    if number is .Some(n) { let one = n.clone(); one.drop = shots.len() == at; shots.push(move one) }
+
+    // The other pictures take a point each, if it is short.
+    for i in 1..std.num.max(b.images.len(), 1) {
+        let text = if next < points.len() && letters_in(points[next]) <= 32 { next += 1; starred(points[next - 1]) } else { "" }
+        shots.push(Shot { kind: "image", image: b.images[i].clone(), text })
+        if next < points.len() && i == 1 && points.len() - next <= 2 { shots.push(Shot { kind: "words", text: starred(points[next]) }); next += 1 }
+    }
+    let rest = points.len() - next
+    let short = true
+    for p in points[next..] { if letters_in(p) > 24 { short = false } }
+    if rest >= 2 && short {
+        let items = Vec.new<str>()
+        for p in points[next..next + std.num.min(rest, 6)] { items.push(p.replace("*", "")) }
+        shots.push(Shot { kind: "list", items })
+    } else {
+        for i in 0..rest {
+            if i > 2 { spare.push(shots.len()) }
+            shots.push(Shot { kind: "words", text: starred(points[next + i]), ground: if i % 2 == 0 { "light" } else { "dark" } })
+        }
+    }
+    // What is only to be looked at goes first when the film is too long.
+    if kind != "announcement" {
+        if b.images.is_empty() && !(shots[at].kind == "ring") { spare.push(shots.len()); shots.push(Shot { kind: "ring" }) }
+        if shots.len() >= 4 { spare.push(shots.len()); shots.push(Shot { kind: "wall" }) }
+    }
+    shots.push(Shot { kind: "name", text: b.name.replace("*", ""), small: b.line.clone() })
+    (Story { size: b.size.clone(), resolution: b.resolution.clone(), music: b.music.clone(), start: b.start, bpm: b.bpm, quality: b.quality, colors: Colors { dark: b.colors.dark.clone(), light: b.colors.light.clone(), accent: b.colors.accent.clone() }, shots }, spare)
+}
+
+/// The story without shot `i`.
+fn Story.without(mut s: Story, i: u64) {
+    let left = Vec.new<Shot>()
+    for j in 0..s.shots.len() { if j != i { left.push(s.shots[j].clone()) } }
+    s.shots = move left
+}
+
+/// A fact that begins with a number worth climbing to: "300 frames a second",
+/// "4,700 users", "99.9% uptime", "2.8x faster".
+fn counted(fact: str) -> Option<Shot> {
+    let t = fact.replace("*", "").trim()
+    let digits: u64 = 0
+    let to: f32 = 0.0
+    let part: f32 = 1.0
+    let past = false
+    let i: u64 = 0
+    while i < t.len() {
+        let c = t.byte(i)
+        if c >= 48 && c <= 57 {
+            let d = (c - 48).to_f32()
+            if past { part = part / 10.0; to = to + d * part; digits += 1 } else { to = to * 10.0 + d }
+        } else if (c == 46 || c == 44) && i > 0 && !past && i + 1 < t.len() && is_digit(t, i + 1) {
+            // "4,700" is thousands, "7,2" a part.
+            if !(c == 44 && is_digit(t, i + 2) && is_digit(t, i + 3) && !is_digit(t, i + 4)) { past = true }
+        } else { break }
+        i += 1
+    }
+    if i == 0 || digits > 2 { return .None }
+    let after = t[i..]
+    let unit = match try after.find(" ") { .Ok(n) => "${after[..n]}", .Err(_) => return .None }
+    let text = after[unit.len()..].trim()
+    let times = unit == "x" || unit == "×" || unit == "%" || unit == "х"
+    let known = unit == "" || times
+    for u in ["k", "K", "M", "fps", "ms", "s", "+", "к", "с", "мс"] { if unit == u { known = true } }
+    if !known { return .None }
+    // Nobody counts to three, "4K" is a name, and so is a year.
+    if !times && to < 10.0 || unit == "" && to >= 1900.0 && to <= 2100.0 && digits == 0 { return .None }
+    if to < 2.0 || to > 9999999.0 || letters_in(text) > 40 { return .None }
+    .Some(Shot { kind: "count", to, digits, unit, text })
+}
+
+fn is_digit(s: str, i: u64) -> bool { i < s.len() && s.byte(i) >= 48 && s.byte(i) <= 57 }
+
+/// A sentence with one word that stands out: the one its writer marked, or else
+/// the last that is more than a small one.
+fn starred(s: str) -> str {
+    if s.contains("*") { return s.clone() }
+    let words = Vec.new<str>()
+    for w in s.split(" ") { if w.len() > 0 { words.push("$w") } }
+    if words.len() < 2 { return s.clone() }
+    let at = words.len() - 1
+    while at > 0 && letters_in(words[at]) < 4 { at -= 1 }
+    if letters_in(words[at]) < 4 { at = words.len() - 1 }
+    let out = ""
+    for i in 0..words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(if i == at { "*${words[i]}*" } else { words[i].clone() })
+    }
+    out
+}
+
+/// A long claim in two, where a sentence or a part of one ends, or in the middle.
+fn halves(s: str) -> Vec<str> {
+    let words = Vec.new<str>()
+    for w in s.split(" ") { if w.len() > 0 { words.push("$w") } }
+    let out = Vec.new<str>()
+    let n = words.len()
+    if n <= 7 { out.push(s.trim()); return out }
+    let (best, at) = (1.0e6f32, n / 2)
+    for i in 1..n {
+        let last = words[i - 1]
+        let off = std.f32.abs(i.to_f32() - n.to_f32() / 2.0)
+        let ends = last.ends_with(".") || last.ends_with("!") || last.ends_with("?") || last.ends_with(":")
+        let cost = off + if ends { 0.0 } else if last.ends_with(",") || last.ends_with("—") || last.ends_with("–") { 1.5 } else if letters_in(last) <= 2 { 6.0 } else { 3.0 }
+        if cost < best { best = cost; at = i }
+    }
+    // A mark that spans the cut would light the whole second part.
+    let whole = s.count("*") > 0
+    let (a, b) = ("", "")
+    for i in 0..n {
+        let w = if whole { words[i].replace("*", "") } else { words[i].clone() }
+        if i > 0 && i != at { w = " $w" }
+        if i < at { a.push(w) } else { b.push(w) }
+    }
+    // The mark that joined them has nothing to join now.
+    for mark in [",", "—", "–", " ", ",", " "] { if a.ends_with(mark) { a = "${a[..a.len() - mark.len()]}" } }
+    out.push(a)
+    out.push(b)
+    out
+}
+
+test "a fact with a number is counted to, and one without is said" {
+    for (t, to, digits, unit, text) in [("300 frames every second", 300.0f32, 0u64, "", "frames every second"), ("4,700 users", 4700.0, 0, "", "users"), ("99.9% uptime", 99.9, 1, "%", "uptime"), ("2,8x быстрее", 2.8, 1, "x", "быстрее"), ("60fps in 4K", 60.0, 0, "fps", "in 4K")] {
+        let .Some(s) = counted(t) else { assert false; return }
+        assert std.f32.abs(s.to - to) < 0.001 && s.digits == digits && s.unit == unit && s.text == text
+    }
+    for t in ["3D ring", "24/7 support", "2026 edition", "4K output", "2 minutes to set up", "Без браузера", "60", ""] { assert counted(t) is .None }
+}
+
+test "a long claim is said in two parts, cut where it breathes" {
+    let h = halves("Все продажи магазина на одном экране, без таблиц и ручных отчётов")
+    assert h.len() == 2 && h[0] == "Все продажи магазина на одном экране" && h[1] == "без таблиц и ручных отчётов"
+    assert halves("Your code makes the video").len() == 1
+    assert starred("Your code makes the video") == "Your code makes the *video*" && starred("Ovid") == "Ovid" && starred("a *b* c") == "a *b* c"
+}
+
+test "every brief is a story that can be drawn" {
+    let facts = ["300 frames every second", "No browser", "Any size", "A sentence that is far too long for a row of a list"]
+    for film in ["promo", "release", "announcement"] {
+        for n in 0..facts.len() + 1 {
+            let b = Brief { film: film.clone(), name: "Ovid", claim: "Your code makes the video, and it never leaves your machine", line: "Films from code" }
+            for f in facts[..n] { b.facts.push(f.clone()) }
+            let (s, spare) = b.story()?
+            for i in spare { assert s.shots[i].kind != "name" }
+            let none = Vec.new<Option<ovid.Image>>()
+            for _i in 0..s.shots.len() { none.push(.None) }
+            let film = plan(s, .None, move none)?
+            assert s.shots[s.shots.len() - 1].kind == "name" && film.scenes.len() == s.shots.len()
+            for note in film.notes { assert note == "" }
+        }
+    }
+    assert (try Brief { name: "Ovid", claim: "" }.story()).is_err()
+}

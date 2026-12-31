@@ -1,0 +1,113 @@
+/// Hard pictures and sounds for the encoders: noise, slides by parts of a
+/// pixel, jumps past the edge, sudden cuts, stillness. `main` writes the film
+/// and, next to it, the pictures a right decoder must show, for `proof.sh` to
+/// compare. It also reads the PNG files it finds there and writes their pixels.
+namespace ovid_proof
+
+@overflow(wrap)
+fn noise(x: i64, y: i64) -> i32 {
+    let h = (x * 374761393 + y * 668265263).to_u32()
+    h = (h ^ (h >> 13)) * 1274126177
+    ((h ^ (h >> 16)) & 255).to_i32()
+}
+
+/// Smooth noise at sixteenths of a cell.
+@overflow(wrap)
+fn cloud(x: i64, y: i64) -> i32 {
+    let cx = x >> 6
+    let cy = y >> 6
+    let fx = (x & 63).to_i32()
+    let fy = (y & 63).to_i32()
+    let a = noise(cx, cy) * (64 - fx) + noise(cx + 1, cy) * fx
+    let b = noise(cx, cy + 1) * (64 - fx) + noise(cx + 1, cy + 1) * fx
+    (a * (64 - fy) + b * fy) >> 12
+}
+
+@overflow(wrap)
+fn paint(mut p: ovid.h264.Picture, t: i64) {
+    let part = t / 12 % 5
+    for y in 0..p.rows {
+        for x in 0..p.step {
+            let i = y * p.step + x
+            let xi = x.to_i64()
+            let yi = y.to_i64()
+            let v = if part == 0 { cloud(xi * 13 + t * 37, yi * 13 - t * 21) }
+                else if part == 1 { cloud(xi * 60 + t * 500, yi * 60 + t * 900) }
+                else if part == 2 { if t % 12 < 6 { noise(xi, yi + t) } else { cloud(xi, yi) } }
+                else if part == 3 {
+                    let dx = xi - 60 - t * 3
+                    let dy = yi - 90
+                    if dx * dx + dy * dy < 1600 { cloud(xi * 30 - t * 90, yi * 30) } else { (xi / 4 + yi / 8).to_i32() }
+                }
+                else { ((xi * 3 + yi * 2 + t) & 255).to_i32() }
+            p.y[i] = v.to_u8()
+        }
+    }
+    for y in 0..p.rows / 2 {
+        for x in 0..p.step / 2 {
+            let i = y * (p.step / 2) + x
+            p.u[i] = cloud(x.to_i64() * 9 + t * 19, y.to_i64() * 9).to_u8()
+            p.v[i] = (if part == 2 { noise(x.to_i64() + t, y.to_i64()) } else { cloud(x.to_i64() * 5, y.to_i64() * 5 + t * 11) }).to_u8()
+        }
+    }
+}
+
+fn crop(p: ovid.h264.Picture, w: u64, h: u64, mut out: Vec<u8>) {
+    for y in 0..h { out.push_bytes(p.y[y * p.step..y * p.step + w]) }
+    let s = p.step / 2
+    for y in 0..h / 2 { out.push_bytes(p.u[y * s..y * s + w / 2]) }
+    for y in 0..h / 2 { out.push_bytes(p.v[y * s..y * s + w / 2]) }
+}
+
+/// Two seconds of what sound is made of: steady tones, a tone that climbs,
+/// noise, silence and strokes, different on the two sides.
+fn tones() -> ovid.Mix {
+    let m = ovid.Mix.new(2.0)
+    m.add(0.0, 0.6, 0.5, -0.6, { t => ovid.sine(t, 220.0) * 0.6 + ovid.sine(t, 1760.0) * 0.4 })
+    m.add(0.5, 0.6, 0.7, 0.8, { t => (t * (200.0 + 4000.0 * t) * 6.2831855).sin() })
+    m.add(1.0, 0.3, 0.6, 0.0, { t => ovid.hiss(t) * ovid.fall(t, 0.3) })
+    m.add(1.5, 0.5, 0.9, 0.2, { t => ovid.drum(t, 220.0, 50.0, 0.4) })
+    m
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let dir = std.sys.Env.arg(0u64) ?? "."
+    let w: u64 = 322
+    let h: u64 = 182
+    for qp in [4i32, 10, 17, 22, 30, 38, 51] {
+        let groups = Vec.new<Vec<Vec<u8>>>()
+        let shown = Vec.new<u8>()
+        for g in 0u64..2 {
+            let e = ovid.h264.Encoder.new(w, h, qp, g)
+            let units = Vec.new<Vec<u8>>()
+            for f in 0u64..60 {
+                paint(mut e.src, (g * 60 + f).to_i64())
+                units.push(e.encode())
+                crop(e.was, w, h, mut shown)
+            }
+            groups.push(units)
+        }
+        let sound: Option<ovid.mp4.Sound> = .None
+        if qp == 51 {
+            let mix = tones()
+            let raw = Vec.new<u8>()
+            for i in 0..mix.left.len() { raw.push_u32_le(mix.left[i].to_bits()); raw.push_u32_le(mix.right[i].to_bits()) }
+            std.sys.Fs.write("${dir}/sound.f32", raw)?
+            sound = .Some(provide { std.tasks.PoolTasks } { mix.encode() })
+        }
+        let m = ovid.mp4.Movie {
+            w, h, fps_num: 60u64, fps_den: 1u64
+            sps: ovid.h264.sequence(w, h, 60, 1), pps: ovid.h264.picture(), groups, sound
+        }
+        let file = ovid.mp4.write(m)
+        std.sys.Stdio.eprintln("qp ${qp}: ${file.len() / 1024u64} KB")
+        std.sys.Fs.write("${dir}/qp${qp}.mp4", file)?
+        std.sys.Fs.write("${dir}/qp${qp}.yuv", shown)?
+    }
+    for name in ["rgb24", "rgba", "gray", "pal8", "rgb48be", "ya8", "rgba64be", "gray16be"] {
+        let file = std.sys.Fs.read("${dir}/${name}.png")?
+        let raw = Vec.new<u8>()
+        if ovid.png.read(file) is .Some(i) { for k in 0..i.w * i.h { raw.push_u32_le(i.px[k]) } }
+        std.sys.Fs.write("${dir}/${name}.got", raw)?
+    }
+}

@@ -1,0 +1,237 @@
+/// The finish of a frame on a card: what `ovid.Look` does, into a picture in
+/// 4:2:0 with blue and red side by side, as the card's encoder takes it.
+namespace ovid_chip
+
+/// Pixels to a side of one of the light's own.
+const COARSE: u32 = 8
+/// The most of them in a line, and so the threads of a block that spreads
+/// light along one.
+pub const LINE: u32 = 512
+
+/// The small pictures of the light: a column more at the right and a row more
+/// below than cover the frame, three numbers to a pixel. The first is an
+/// eighth of the frame's size, the other half of that.
+@derive(Copy)
+struct Small { wide: u32, tall: u32, from: u32 }
+
+@inline(always) @overflow(wrap)
+fn near_of(sheet: u64) -> Small needs { Chip } {
+    Small { wide: (Chip.word(sheet, ovid.WIDTH) + 7) / COARSE + 1, tall: (Chip.word(sheet, ovid.HEIGHT) + 7) / COARSE + 1, from: 0 }
+}
+
+@inline(always) @overflow(wrap)
+fn Small.half(n: Small) -> Small { Small { wide: (n.wide - 1) / 2 + 2, tall: (n.tall - 1) / 2 + 2, from: n.wide * n.tall * 3 } }
+
+/// Pixel (x, y) of the frame after its rows have slipped.
+@inline(always) @overflow(wrap)
+fn pixel(sheet: u64, px: u64, wide: u32, x: u32, y: u32) -> u32 needs { Chip } {
+    let by = Chip.word(sheet, Chip.word(sheet, ovid.ROWS) + y * 2)
+    let from = x - by
+    // A row slips less than its length, to either side.
+    if from >= 0x80000000 { from += wide } else if from >= wide { from -= wide }
+    Chip.word(px, y * wide + from)
+}
+
+/// Gather the light of the bright parts into the first small picture.
+@overflow(wrap)
+fn shine(sheet: u64, px: u64, light: u64) needs { Chip } {
+    let n = near_of(sheet)
+    let i = Chip.block() * LINE + Chip.thread()
+    if i >= n.wide * n.tall { return }
+    let (wide, tall) = (Chip.word(sheet, ovid.WIDTH), Chip.word(sheet, ovid.HEIGHT))
+    let (x0, y0) = (i % n.wide * COARSE, i / n.wide * COARSE)
+    let (r, g, b) = (0.0f32, 0.0f32, 0.0f32)
+    let y = y0
+    while y < y0 + COARSE && y < tall {
+        for x in x0..fewer(x0 + COARSE, wide) {
+            let (p, q) = (pixel(sheet, px, wide, x, y), pixel(sheet, px, wide, x, fewer(y + 1, tall - 1)))
+            let (sr, sg, sb) = ovid.shone((p & q) + (((p ^ q) & 0xFEFEFEFE) >> 1))
+            r = r + sr * 2.0
+            g = g + sg * 2.0
+            b = b + sb * 2.0
+        }
+        y += 2
+    }
+    let _ = Chip.write_number(light, i * 3, r)
+    let _ = Chip.write_number(light, i * 3 + 1, g)
+    let _ = Chip.write_number(light, i * 3 + 2, b)
+}
+
+/// The same at half the size, for the wide air.
+@overflow(wrap)
+fn air(sheet: u64, light: u64) needs { Chip } {
+    let n = near_of(sheet)
+    let f = n.half()
+    let i = Chip.block() * LINE + Chip.thread()
+    if i >= f.wide * f.tall { return }
+    let (x, y) = (i % f.wide * 2, i / f.wide * 2)
+    for q in 0u32..3 {
+        let sum: f32 = 0.0
+        for k in 0u32..4 {
+            let (a, b) = (x + k % 2, y + k / 2)
+            if a < n.wide - 1 && b < n.tall - 1 { sum = sum + Chip.read_number(light, (b * n.wide + a) * 3 + q) * 0.25 }
+        }
+        let _ = Chip.write_number(light, f.from + i * 3 + q, sum)
+    }
+}
+
+/// Spread the light along the rows of both small pictures, or with `down` along
+/// their columns: three times the mean of what is around, which makes a bell.
+/// A block does a line.
+@overflow(wrap)
+fn spread(sheet: u64, light: u64, down: u64) needs { Chip } {
+    let n = near_of(sheet)
+    let line = Chip.block()
+    let r = Chip.word(sheet, ovid.REACH)
+    let lines = if down == 1 { n.wide } else { n.tall }
+    if line >= lines { line -= lines; n = n.half(); r = r * 2 }
+    if line >= (if down == 1 { n.wide } else { n.tall }) { return }
+    let long = if down == 1 { n.tall } else { n.wide }
+    let me = Chip.thread()
+    let at = n.from + (if down == 1 { me * n.wide + line } else { line * n.wide + me }) * 3
+    let by = 1.0 / (2 * r + 1).to_f32()
+    let (a, b, c) = (0.0f32, 0.0f32, 0.0f32)
+    if me < long { a = Chip.read_number(light, at); b = Chip.read_number(light, at + 1); c = Chip.read_number(light, at + 2) }
+    let place: u32 = 0
+    for _i in 0u32..3 {
+        if me < long {
+            let _ = Chip.set_number(place + me * 3, a)
+            let _ = Chip.set_number(place + me * 3 + 1, b)
+            let _ = Chip.set_number(place + me * 3 + 2, c)
+        }
+        let _ = Chip.meet()
+        if me < long {
+            a = 0.0
+            b = 0.0
+            c = 0.0
+            for k in (if me > r { me - r } else { 0 })..fewer(me + r + 1, long) {
+                a = a + Chip.get_number(place + k * 3)
+                b = b + Chip.get_number(place + k * 3 + 1)
+                c = c + Chip.get_number(place + k * 3 + 2)
+            }
+            a = a * by
+            b = b * by
+            c = c * by
+        }
+        place = place ^ (LINE * 3)
+    }
+    if me < long {
+        let _ = Chip.write_number(light, at, a)
+        let _ = Chip.write_number(light, at + 1, b)
+        let _ = Chip.write_number(light, at + 2, c)
+    }
+}
+
+/// Part `q` of the light at small pixel (x, y): what is near, and the air.
+@inline(always) @overflow(wrap)
+fn glow(light: u64, n: Small, x: u32, y: u32, q: u32) -> f32 needs { Chip } {
+    let f = n.half()
+    // The middle of a small pixel lies a quarter off a large one's.
+    let (u, v) = (more(x.to_f32() * 0.5 - 0.25, 0.0), more(y.to_f32() * 0.5 - 0.25, 0.0))
+    let (i, j) = (fewer(u.to_u32(), f.wide - 2), fewer(v.to_u32(), f.tall - 2))
+    let (s, t) = (u - i.to_f32(), v - j.to_f32())
+    let e = f.from + (j * f.wide + i) * 3 + q
+    let (a, b) = (Chip.number(light, e), Chip.number(light, e + f.wide * 3))
+    let above = a + (Chip.number(light, e + 3) - a) * s
+    let below = b + (Chip.number(light, e + f.wide * 3 + 3) - b) * s
+    Chip.number(light, (y * n.wide + x) * 3 + q) * 0.55 + (above + (below - above) * t) * 0.45
+}
+
+/// Work out for every eighth row and column how much is kept of red, green and
+/// blue, and how much is added to each.
+@overflow(wrap)
+fn nodes(sheet: u64, light: u64, out: u64) needs { Chip } {
+    let n = near_of(sheet)
+    let i = Chip.block() * LINE + Chip.thread()
+    if i >= n.wide * n.tall { return }
+    let (x, y) = (i % n.wide, i / n.wide)
+    let across = (x * COARSE).to_f32() / Chip.word(sheet, ovid.WIDTH).to_f32() * 2.0 - 1.0
+    let up = (y * COARSE).to_f32() / Chip.word(sheet, ovid.HEIGHT).to_f32() * 2.0 - 1.0
+    let far = (across * across + up * up) * 0.5
+    let dark = (1.0 - Chip.number(sheet, ovid.SHADE) * far * far) * (1.0 - Chip.number(sheet, ovid.FLASH))
+    let much = Chip.number(sheet, ovid.GLOW) / (COARSE * COARSE).to_f32()
+    let (x0, y0) = (if x > 0 { x - 1 } else { 0 }, if y > 0 { y - 1 } else { 0 })
+    for q in 0u32..3 {
+        let shed: f32 = 0.0
+        // It lies half way between two small pixels each way.
+        if much > 0.0 { shed = (glow(light, n, x0, y0, q) + glow(light, n, x, y0, q) + glow(light, n, x0, y, q) + glow(light, n, x, y, q)) * 0.25 * much }
+        // The brighter a pixel is, the less light it takes.
+        let _ = Chip.write_number(out, i * 6 + q, dark * (1.0 - shed * (1.0 / 255.0)))
+        let _ = Chip.write_number(out, i * 6 + 3 + q, dark * shed + Chip.number(sheet, ovid.BURN + q))
+    }
+}
+
+/// How far a step of brightness and one of colour go in studio range.
+const LUMA: f32 = 219.0 / 255.0
+const COLOUR: f32 = 224.0 / 255.0
+
+/// The place in a line of `n` pixels that lies `k` as far from its middle, with
+/// 8 bits behind the point.
+@inline(always)
+fn drawn_in(i: u32, n: u32, k: f32) -> u32 {
+    let mid = (n.to_f32() - 1.0) * 0.5
+    (less(more(mid + (i.to_f32() - mid) * k, 0.0), n.to_f32() - 1.0) * 256.0).to_u32()
+}
+
+/// Red or blue where the colours part.
+@inline(always) @overflow(wrap)
+fn strayed(sheet: u64, px: u64, x: u32, y: u32, k: f32, shift: u32) -> u32 needs { Chip } {
+    let wide = Chip.word(sheet, ovid.WIDTH)
+    let row = drawn_in(y, Chip.word(sheet, ovid.HEIGHT), k) >> 8
+    let at = drawn_in(x, wide, k)
+    let a = (pixel(sheet, px, wide, at >> 8, row) >> shift) & 255
+    let b = (pixel(sheet, px, wide, fewer((at >> 8) + 1, wide - 1), row) >> shift) & 255
+    (a * (256 - (at & 255)) + b * (at & 255) + 128) >> 8
+}
+
+/// Write the picture: a thread does two by two pixels. Its rows are `step` bytes
+/// long.
+@overflow(wrap)
+fn finish(sheet: u64, px: u64, nodes: u64, out: u64, step: u64) needs { Chip } {
+    let (wide, tall) = (Chip.word(sheet, ovid.WIDTH), Chip.word(sheet, ovid.HEIGHT))
+    let i = Chip.block() * LINE + Chip.thread()
+    if i >= wide / 2 * (tall / 2) { return }
+    let (x0, y0) = (i % (wide / 2) * 2, i / (wide / 2) * 2)
+    let row = near_of(sheet).wide * 6
+    let node = y0 / COARSE * row + x0 / COARSE * 6
+    let noise = Chip.word(sheet, ovid.NOISE).to_u64() | (Chip.word(sheet, ovid.NOISE + 1).to_u64() << 32)
+    let (grain, part, turns) = (Chip.number(sheet, ovid.GRAIN) * LUMA, Chip.number(sheet, ovid.SPLIT), Chip.word(sheet, ovid.EVEN))
+    let sum: [f32; 3] = [0.0; 3]
+    for k in 0u32..4 {
+        let (x, y) = (x0 + (k & 1), y0 + (k >> 1))
+        let v = pixel(sheet, px, wide, x, y)
+        let c = [(v >> 16) & 255, (v >> 8) & 255, v & 255]
+        if part > 0.0 { c[0] = strayed(sheet, px, x, y, 1.0 - part, 16); c[2] = strayed(sheet, px, x, y, 1.0 + part, 0) }
+        let (s, t) = (((x & 7) * 2 + 1).to_f32() / 16.0, ((y & 7) * 2 + 1).to_f32() / 16.0)
+        let bright: f32 = 16.0
+        for q in 0u32..3 {
+            let of = c[q.to_u64()].to_f32()
+            sum[q.to_u64()] = sum[q.to_u64()] + of
+            bright = bright + (of * bent(nodes, node + q, row, s, t) + bent(nodes, node + 3 + q, row, s, t)) * (if q == 0 { 0.2126 * LUMA } else if q == 1 { 0.7152 * LUMA } else { 0.0722 * LUMA })
+        }
+        let up: f32 = 0.5
+        if turns == 1 { up = (ovid.TILE[((y & 7) * 8 + (x & 7)).to_u64()].to_f32() + 0.5) / 64.0 }
+        if grain > 0.0 { up = up + Chip.number(noise, Chip.word(sheet, Chip.word(sheet, ovid.ROWS) + y * 2 + 1) + x) * grain }
+        let _ = Chip.write_byte(out, y * (step & 0xFFFFFFFF).to_u32() + x, less(more(bright + up, 0.0), 255.0).to_u32())
+    }
+    // Colour is how far blue and red are from the brightness.
+    let (s, t) = (((x0 & 7) + 1).to_f32() / 8.0, ((y0 & 7) + 1).to_f32() / 8.0)
+    let (blue, red) = (128.5f32, 128.5f32)
+    let (u, v) = (COLOUR / 1.8556, COLOUR / 1.5748)
+    for q in 0u32..3 {
+        let of = sum[q.to_u64()] * 0.25 * bent(nodes, node + q, row, s, t) + bent(nodes, node + 3 + q, row, s, t)
+        blue = blue + of * u * (if q == 0 { -0.2126 } else if q == 1 { -0.7152 } else { 0.9278 })
+        red = red + of * v * (if q == 0 { 0.7874 } else if q == 1 { -0.7152 } else { -0.0722 })
+    }
+    let at = (tall + y0 / 2) * (step & 0xFFFFFFFF).to_u32() + x0
+    let _ = Chip.write_byte(out, at, blue.to_u32())
+    let _ = Chip.write_byte(out, at + 1, red.to_u32())
+}
+
+/// A number between four nodes.
+@inline(always) @overflow(wrap)
+fn bent(nodes: u64, at: u32, row: u32, s: f32, t: f32) -> f32 needs { Chip } {
+    let (a, b) = (Chip.number(nodes, at), Chip.number(nodes, at + row))
+    let (c, d) = (a + (b - a) * t, Chip.number(nodes, at + 6))
+    c + (d + (Chip.number(nodes, at + row + 6) - d) * t - c) * s
+}

@@ -1,0 +1,29 @@
+/// Where a frame's time goes, on one core.
+namespace ovid
+
+@derive(Copy, Show)
+pub struct Took {
+    /// Drawing the frame's moments and mixing them.
+    draw: u64
+    /// The finish and the colours of video.
+    finish: u64
+    encode: u64
+    moments: u64
+}
+
+/// How many nanoseconds each step of frame `n` takes, coded after the frame
+/// before it.
+pub fn timed<F: Film>(f: F, s: Spec, n: u64, mut c: Canvas, mut b: Blur) -> Took requires n > 0 {
+    let e = ovid.h264.Encoder.new(s.w, s.h, s.quality, 0)
+    shoot(f, s, n - 1, mut c, mut b, mut e.src)
+    let first = e.encode()
+    let start = std.perf.now_ns()
+    expose(f, s, n.to_f64() / s.fps.to_f64(), mut c, mut b)
+    let drawn = std.perf.now_ns()
+    Film.look(f, s.time(n)).develop(mut c, n, mut b.room, mut e.src)
+    let finished = std.perf.now_ns()
+    let next = e.encode()
+    let end = std.perf.now_ns()
+    let _ = (first.len() + next.len()).black_box()
+    Took { draw: drawn - start, finish: finished - drawn, encode: end - finished, moments: b.moments }
+}

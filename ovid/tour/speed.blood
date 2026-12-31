@@ -1,0 +1,16 @@
+/// Where the film's time goes.
+namespace ovid_tour
+
+/// `ovid_tour.main speed`.
+fn speed(film: Tour) needs { std.sys.Stdio } {
+    let s = ovid.Film.spec(film)
+    let c = ovid.Canvas.new(s.w, s.h)
+    let b = ovid.Blur.new()
+    std.sys.Stdio.eprintln("frame  draw  finish  encode (ms)")
+    for n in [20u64, 80, 160, 220, 270, 320, 420, 500, 560, 700] {
+        let t = ovid.timed(film, s, n, mut c, mut b)
+        std.sys.Stdio.eprintln("${n}: ${ms(t.draw)}  ${ms(t.finish)}  ${ms(t.encode)}")
+    }
+}
+
+fn ms(ns: u64) -> str { "${ns / 1000000}.${ns / 100000 % 10}" }

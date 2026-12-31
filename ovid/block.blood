@@ -1,0 +1,528 @@
+/// The arithmetic on one block of pixels: the transform, prediction from
+/// neighbours and from the frame before, and how far two blocks differ.
+/// ITU-T H.264, clauses 8.3 to 8.5.
+namespace ovid.block
+
+/// Scan order: where each coefficient sits in its 4x4 block, row by row.
+pub const SCAN: [u8; 16] = [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+
+const MF: [i32; 18] = [13107, 5243, 8066, 11916, 4660, 7490, 10082, 4194, 6554, 9362, 3647, 5825, 8192, 3355, 5243, 7282, 2893, 4559]
+const DQ: [i32; 18] = [10, 16, 13, 11, 18, 14, 13, 20, 16, 14, 23, 18, 16, 25, 20, 18, 29, 23]
+/// A level past this has no code in the Baseline profile.
+const MAX_LEVEL: i32 = 2000
+
+/// What quantizing at one step needs, worked out once.
+pub struct Quant {
+    qp: i32
+    shift: u64
+    scale: [i32; 16]
+    back: [i32; 16]
+    /// A 4x4 block whose pixels differ by no more than this in all has no
+    /// level that is not zero, rounding at a sixth.
+    still: u32
+}
+
+pub fn Quant.new(qp: i32) -> Quant {
+    let q = Quant { qp, shift: (15 + qp / 6).to_u64(), scale: [0i32; 16], back: [0i32; 16], still: 0 }
+    for i in 0u64..16 {
+        let odd = i % 4 % 2 + i / 4 % 2
+        let kind = if odd == 0 { 0u64 } else if odd == 2 { 1u64 } else { 2u64 }
+        let row = (qp % 6).to_u64() * 3
+        q.scale[i] = MF[row + kind]
+        q.back[i] = DQ[row + kind] << (qp / 6)
+    }
+    // The transform takes a pixel at most once, twice or four times.
+    let row = (qp % 6).to_u64() * 3
+    let most = std.num.max(std.num.max(MF[row], 4 * MF[row + 1]), 2 * MF[row + 2])
+    let one = 1i32 << q.shift.to_i32()
+    q.still = ((one - one / 6 - 1) / most).to_u32()
+    q
+}
+
+/// How far a number is from zero. It is asked for each pixel, so it must never
+/// be a call.
+@inline(always) @overflow(wrap)
+pub fn size(v: i32) -> i32 { if v < 0 { -v } else { v } }
+
+@inline(always) @overflow(wrap)
+pub fn clip(v: i32) -> u8 {
+    (if v < 0 { 0i32 } else if v > 255 { 255i32 } else { v }).to_u8()
+}
+
+/// The difference of two 4x4 blocks, transformed.
+@inline @overflow(wrap)
+pub fn forward(a: [u8], ao: u64, astep: u64, p: [u8], po: u64, pstep: u64, mut d: [i32; 16]) {
+    for y in 0u64..4 {
+        let s = a[ao + y * astep..ao + y * astep + 4]
+        let q = p[po + y * pstep..po + y * pstep + 4]
+        let a0 = s[0].to_i32() - q[0].to_i32()
+        let a1 = s[1].to_i32() - q[1].to_i32()
+        let a2 = s[2].to_i32() - q[2].to_i32()
+        let a3 = s[3].to_i32() - q[3].to_i32()
+        let s03 = a0 + a3
+        let d03 = a0 - a3
+        let s12 = a1 + a2
+        let d12 = a1 - a2
+        d[y * 4] = s03 + s12
+        d[y * 4 + 1] = 2 * d03 + d12
+        d[y * 4 + 2] = s03 - s12
+        d[y * 4 + 3] = d03 - 2 * d12
+    }
+    for x in 0u64..4 {
+        let s03 = d[x] + d[x + 12]
+        let d03 = d[x] - d[x + 12]
+        let s12 = d[x + 4] + d[x + 8]
+        let d12 = d[x + 4] - d[x + 8]
+        d[x] = s03 + s12
+        d[x + 4] = 2 * d03 + d12
+        d[x + 8] = s03 - s12
+        d[x + 12] = d03 - 2 * d12
+    }
+}
+
+/// Quantize `d` into scan order at `out[at]`, from coefficient `first`.
+/// `part` is the rounding: 3 for a third of a step, 6 for a sixth. Returns
+/// how many levels are not zero.
+@inline @overflow(wrap)
+pub fn quantize(q: Quant, d: [i32; 16], first: u64, part: i32, mut out: [i32], at: u64) -> u64 {
+    let round = (1i32 << q.shift.to_i32()) / part
+    let shift = q.shift.to_i32()
+    let lv = [0i32; 16]
+    let any: i32 = 0
+    for i in 0u64..16 {
+        let v = d[i]
+        let m = (size(v) * q.scale[i] + round) >> shift
+        lv[i] = if v < 0 { -m } else { m }
+        any |= m
+    }
+    let n: u64 = 0
+    if first == 1 { out[at] = 0 }
+    if any == 0 {
+        for k in first..16 { out[at + k] = 0 }
+        return 0
+    }
+    for k in first..16 {
+        let v = lv[SCAN[k].to_u64()]
+        let c = if v > MAX_LEVEL { MAX_LEVEL } else if v < -MAX_LEVEL { -MAX_LEVEL } else { v }
+        out[at + k] = c
+        if c != 0 { n += 1 }
+    }
+    n
+}
+
+/// Whether all of `d` would be quantized to nothing, rounding at a sixth.
+@inline @overflow(wrap)
+pub fn nothing(q: Quant, d: [i32; 16]) -> bool {
+    let top: i32 = 0
+    for i in 0u64..16 { top = std.num.max(top, size(d[i]) * q.scale[i]) }
+    top < (1i32 << q.shift.to_i32()) - (1i32 << q.shift.to_i32()) / 6
+}
+
+/// Levels in scan order back to coefficients.
+@inline @overflow(wrap)
+pub fn restore(q: Quant, lv: [i32], at: u64, first: u64, mut d: [i32; 16]) {
+    d[0] = 0
+    for k in first..16 {
+        let i = SCAN[k].to_u64()
+        d[i] = lv[at + k] * q.back[i]
+    }
+}
+
+/// Undo `forward` and add the prediction.
+@inline @overflow(wrap)
+pub fn inverse(mut d: [i32; 16], p: [u8], po: u64, pstep: u64, mut r: [u8], ro: u64, rstep: u64) {
+    for y in 0u64..4 {
+        let i = y * 4
+        let e = d[i] + d[i + 2]
+        let f = d[i] - d[i + 2]
+        let g = (d[i + 1] >> 1) - d[i + 3]
+        let h = d[i + 1] + (d[i + 3] >> 1)
+        d[i] = e + h
+        d[i + 1] = f + g
+        d[i + 2] = f - g
+        d[i + 3] = e - h
+    }
+    for x in 0u64..4 {
+        let e = d[x] + d[x + 8]
+        let f = d[x] - d[x + 8]
+        let g = (d[x + 4] >> 1) - d[x + 12]
+        let h = d[x + 4] + (d[x + 12] >> 1)
+        d[x] = e + h
+        d[x + 4] = f + g
+        d[x + 8] = f - g
+        d[x + 12] = e - h
+    }
+    for y in 0u64..4 {
+        for x in 0u64..4 {
+            r[ro + y * rstep + x] = clip(p[po + y * pstep + x].to_i32() + ((d[y * 4 + x] + 32) >> 6))
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn copy(a: [u8], ao: u64, astep: u64, mut r: [u8], ro: u64, rstep: u64, w: u64, h: u64) {
+    // Lengths known beforehand become one load and one store.
+    if w == 16 { for y in 0..h { std.simd.u8x16.store(std.simd.u8x16.load(a, ao + y * astep), mut r, ro + y * rstep) } }
+    else if w == 8 { for y in 0..h { line_of(a[ao + y * astep..ao + y * astep + 8], mut r[ro + y * rstep..ro + y * rstep + 8], 8) } }
+    else if w == 4 { for y in 0..h { line_of(a[ao + y * astep..ao + y * astep + 4], mut r[ro + y * rstep..ro + y * rstep + 4], 4) } }
+    else { for y in 0..h { let _ = std.slice.copy_bytes(mut r[ro + y * rstep..ro + y * rstep + w], a[ao + y * astep..ao + y * astep + w]) } }
+}
+
+@inline(always) @overflow(wrap)
+fn line_of(a: [u8], mut r: [u8], n: u64) { for x in 0..n { r[x] = a[x] } }
+
+/// The 4x4 Hadamard transform of the sixteen DC coefficients, both ways.
+@overflow(wrap)
+pub fn hadamard(mut d: [i32; 16]) {
+    for y in 0u64..4 {
+        let i = y * 4
+        let a = d[i] + d[i + 3]
+        let b = d[i + 1] + d[i + 2]
+        let c = d[i + 1] - d[i + 2]
+        let e = d[i] - d[i + 3]
+        d[i] = a + b
+        d[i + 1] = e + c
+        d[i + 2] = a - b
+        d[i + 3] = e - c
+    }
+    for x in 0u64..4 {
+        let a = d[x] + d[x + 12]
+        let b = d[x + 4] + d[x + 8]
+        let c = d[x + 4] - d[x + 8]
+        let e = d[x] - d[x + 12]
+        d[x] = a + b
+        d[x + 4] = e + c
+        d[x + 8] = a - b
+        d[x + 12] = e - c
+    }
+}
+
+/// The sum of absolute differences of two blocks, 16 or 8 wide.
+@inline @overflow(wrap)
+pub fn sad(a: [u8], ao: u64, astep: u64, b: [u8], bo: u64, bstep: u64, w: u64, h: u64) -> i32 {
+    let s: u32 = 0
+    if w == 16 {
+        let acc = std.simd.u32x4.splat(0)
+        let one = std.simd.u8x16.splat(1)
+        for y in 0..h {
+            let p = std.simd.u8x16.load(a, ao + y * astep)
+            let q = std.simd.u8x16.load(b, bo + y * bstep)
+            let d = std.simd.u8x16.wrapping_sub(std.simd.u8x16.max(p, q), std.simd.u8x16.min(p, q))
+            acc = std.simd.u8x16.udot(acc, d, one)
+        }
+        s = std.simd.u32x4.reduce_add(acc)
+    } else {
+        for y in 0..h {
+            let p = a[ao + y * astep..ao + y * astep + 8]
+            let q = b[bo + y * bstep..bo + y * bstep + 8]
+            for x in 0u64..8 { s += size(p[x].to_i32() - q[x].to_i32()).to_u32() }
+        }
+    }
+    s.to_i32()
+}
+
+/// How far each 4x4 block of a macroblock is from its prediction, row by row.
+@overflow(wrap)
+pub fn four_by_four(a: [u8], at: u64, step: u64, p: [u8; 256]) -> [u32; 16] {
+    let out = [0u32; 16]
+    let one = std.simd.u8x16.splat(1)
+    for q in 0u64..4 {
+        let acc = std.simd.u32x4.splat(0)
+        for y in q * 4..q * 4 + 4 {
+            let v = std.simd.u8x16.load(a, at + y * step)
+            let w = std.simd.u8x16.load(p, y * 16)
+            acc = std.simd.u8x16.udot(acc, std.simd.u8x16.wrapping_sub(std.simd.u8x16.max(v, w), std.simd.u8x16.min(v, w)), one)
+        }
+        let r = std.simd.u32x4.to_array(acc)
+        for i in 0u64..4 { out[q * 4 + i] = r[i] }
+    }
+    out
+}
+
+// ---- Prediction from the frame before ----
+
+/// Room for a 16x16 block and the five extra rows and columns its filter reads.
+pub const PATCH: u64 = 21
+const PATCH_LEN: u64 = 441
+
+/// Copy the `w` x `h` pixels at (x, y) of a plane into `out`, `PATCH` to a
+/// row. Outside the plane its edge pixels go on.
+@overflow(wrap)
+fn patch(f: [u8], fw: u64, fh: u64, x: i64, y: i64, w: u64, h: u64, mut out: [u8; 441]) {
+    let inside = x >= 0 && y >= 0 && x + w.to_i64() <= fw.to_i64() && y + h.to_i64() <= fh.to_i64()
+    if inside {
+        let at = y.to_u64() * fw + x.to_u64()
+        for r in 0..h {
+            let s = f[at + r * fw..at + r * fw + w]
+            let d = r * PATCH
+            for c in 0..w { out[d + c] = s[c] }
+        }
+        return
+    }
+    let xm = fw.to_i64() - 1
+    let ym = fh.to_i64() - 1
+    for r in 0..h {
+        let sy = std.num.clamp(y + r.to_i64(), 0, ym).to_u64() * fw
+        for c in 0..w {
+            out[r * PATCH + c] = f[sy + std.num.clamp(x + c.to_i64(), 0, xm).to_u64()]
+        }
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn six(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 { a - 5 * b + 20 * c + 20 * d - 5 * e + f }
+
+/// Half-way between two columns, in row `dy` and on.
+@overflow(wrap)
+fn half_x(p: [u8; 441], dy: u64, w: u64, h: u64, mut out: [u8; 256]) {
+    for y in 0..h {
+        let s = p[(y + 2 + dy) * PATCH..(y + 2 + dy) * PATCH + w + 5]
+        for x in 0..w {
+            out[y * 16 + x] = clip((six(s[x].to_i32(), s[x + 1].to_i32(), s[x + 2].to_i32(), s[x + 3].to_i32(), s[x + 4].to_i32(), s[x + 5].to_i32()) + 16) >> 5)
+        }
+    }
+}
+
+/// Half-way between two rows, in column `dx` and on.
+@overflow(wrap)
+fn half_y(p: [u8; 441], dx: u64, w: u64, h: u64, mut out: [u8; 256]) {
+    for y in 0..h {
+        let o = y * PATCH + 2 + dx
+        let a = p[o..o + w]
+        let b = p[o + PATCH..o + PATCH + w]
+        let c = p[o + 2 * PATCH..o + 2 * PATCH + w]
+        let d = p[o + 3 * PATCH..o + 3 * PATCH + w]
+        let e = p[o + 4 * PATCH..o + 4 * PATCH + w]
+        let f = p[o + 5 * PATCH..o + 5 * PATCH + w]
+        for x in 0..w {
+            out[y * 16 + x] = clip((six(a[x].to_i32(), b[x].to_i32(), c[x].to_i32(), d[x].to_i32(), e[x].to_i32(), f[x].to_i32()) + 16) >> 5)
+        }
+    }
+}
+
+/// Half-way between both.
+@overflow(wrap)
+fn half_xy(p: [u8; 441], w: u64, h: u64, mut out: [u8; 256]) {
+    let t = [0i32; 336]
+    for y in 0..h + 5 {
+        let s = p[y * PATCH..y * PATCH + w + 5]
+        for x in 0..w {
+            t[y * 16 + x] = six(s[x].to_i32(), s[x + 1].to_i32(), s[x + 2].to_i32(), s[x + 3].to_i32(), s[x + 4].to_i32(), s[x + 5].to_i32())
+        }
+    }
+    for y in 0..h {
+        for x in 0..w {
+            let o = y * 16 + x
+            out[o] = clip((six(t[o], t[o + 16], t[o + 32], t[o + 48], t[o + 64], t[o + 80]) + 512) >> 10)
+        }
+    }
+}
+
+@overflow(wrap)
+fn whole(p: [u8; 441], dx: u64, dy: u64, w: u64, h: u64, mut out: [u8; 256]) {
+    for y in 0..h {
+        let s = p[(y + 2 + dy) * PATCH + 2 + dx..(y + 2 + dy) * PATCH + 2 + dx + w]
+        for x in 0..w { out[y * 16 + x] = s[x] }
+    }
+}
+
+/// Predict the luma block at (x, y) moved by (mx, my) quarter pixels, into
+/// `out` at `oo`, 16 to a row.
+@overflow(wrap)
+pub fn move_luma(f: [u8], fw: u64, fh: u64, x: u64, y: u64, mx: i32, my: i32, w: u64, h: u64, mut out: [u8; 256], oo: u64) {
+    let ix = x.to_i64() + (mx >> 2).to_i64()
+    let iy = y.to_i64() + (my >> 2).to_i64()
+    let fx = mx & 3
+    let fy = my & 3
+    if fx == 0 && fy == 0 && ix >= 0 && iy >= 0 && ix + w.to_i64() <= fw.to_i64() && iy + h.to_i64() <= fh.to_i64() {
+        let at = iy.to_u64() * fw + ix.to_u64()
+        copy(f, at, fw, mut out, oo, 16, w, h)
+        return
+    }
+    let p = [0u8; 441]
+    patch(f, fw, fh, ix - 2, iy - 2, w + 5, h + 5, mut p)
+    let a = [0u8; 256]
+    let b = [0u8; 256]
+    let two = true
+    if fx == 0 && fy == 0 { whole(p, 0, 0, w, h, mut a); two = false }
+    else if fy == 0 {
+        half_x(p, 0, w, h, mut a)
+        if fx == 2 { two = false } else { whole(p, (fx >> 1).to_u64(), 0, w, h, mut b) }
+    } else if fx == 0 {
+        half_y(p, 0, w, h, mut a)
+        if fy == 2 { two = false } else { whole(p, 0, (fy >> 1).to_u64(), w, h, mut b) }
+    } else if fx == 2 {
+        half_xy(p, w, h, mut a)
+        if fy == 2 { two = false } else { half_x(p, (fy >> 1).to_u64(), w, h, mut b) }
+    } else if fy == 2 {
+        half_xy(p, w, h, mut a)
+        half_y(p, (fx >> 1).to_u64(), w, h, mut b)
+    } else {
+        half_x(p, (fy >> 1).to_u64(), w, h, mut a)
+        half_y(p, (fx >> 1).to_u64(), w, h, mut b)
+    }
+    for r in 0..h {
+        for c in 0..w {
+            let i = r * 16 + c
+            out[oo + i] = if two { ((a[i].to_u32() + b[i].to_u32() + 1) >> 1).to_u8() } else { a[i] }
+        }
+    }
+}
+
+/// Predict a chroma block, `w` x `h` at (x, y) in its half-size plane; the
+/// same motion counts eighths of a pixel there. `out` has 8 to a row.
+@overflow(wrap)
+pub fn move_chroma(f: [u8], fw: u64, fh: u64, x: u64, y: u64, mx: i32, my: i32, w: u64, h: u64, mut out: [u8; 64], oo: u64) {
+    let ix = x.to_i64() + (mx >> 3).to_i64()
+    let iy = y.to_i64() + (my >> 3).to_i64()
+    if (mx | my) & 7 == 0 && ix >= 0 && iy >= 0 && ix + w.to_i64() <= fw.to_i64() && iy + h.to_i64() <= fh.to_i64() {
+        copy(f, iy.to_u64() * fw + ix.to_u64(), fw, mut out, oo, 8, w, h)
+        return
+    }
+    let fx = (mx & 7).to_u16()
+    let fy = (my & 7).to_u16()
+    let k = [(8 - fx) * (8 - fy), fx * (8 - fy), (8 - fx) * fy, fx * fy]
+    if ix >= 0 && iy >= 0 && ix + w.to_i64() < fw.to_i64() && iy + h.to_i64() < fh.to_i64() {
+        let at = iy.to_u64() * fw + ix.to_u64()
+        for r in 0..h {
+            let s = f[at + r * fw..at + r * fw + w + 1]
+            let t = f[at + (r + 1) * fw..at + (r + 1) * fw + w + 1]
+            if w == 8 { four_way(s, t, k, mut out[oo + r * 8..oo + r * 8 + 8], 8) } else { four_way(s, t, k, mut out[oo + r * 8..oo + r * 8 + w], w) }
+        }
+        return
+    }
+    let p = [0u8; 441]
+    patch(f, fw, fh, ix, iy, w + 1, h + 1, mut p)
+    for r in 0..h { four_way(p[r * PATCH..r * PATCH + w + 1], p[(r + 1) * PATCH..(r + 1) * PATCH + w + 1], k, mut out[oo + r * 8..oo + r * 8 + w], w) }
+}
+
+/// Between four pixels, `k` 64ths of each.
+@inline(always) @overflow(wrap)
+fn four_way(s: [u8], t: [u8], k: [u16; 4], mut out: [u8], n: u64) {
+    for x in 0..n { out[x] = ((k[0] * s[x].to_u16() + k[1] * s[x + 1].to_u16() + k[2] * t[x].to_u16() + k[3] * t[x + 1].to_u16() + 32) >> 6).to_u8() }
+}
+
+// ---- Prediction from neighbours in the same frame ----
+
+pub const V: u64 = 0
+pub const H: u64 = 1
+pub const DC: u64 = 2
+pub const PLANE: u64 = 3
+
+/// Predict a whole 16x16 (`n` = 16) or 8x8 chroma (`n` = 8) block at `at`
+/// from the row above and the column to the left. `out` has `n` to a row.
+/// DC for chroma works on 4x4 quarters: see `chroma_dc`.
+@overflow(wrap)
+pub fn whole_block(r: [u8], at: u64, step: u64, n: u64, mode: u64, left: bool, top: bool, mut out: [u8]) {
+    if mode == V {
+        for y in 0..n { for x in 0..n { out[y * n + x] = r[at - step + x] } }
+    } else if mode == H {
+        for y in 0..n {
+            let v = r[at + y * step - 1]
+            for x in 0..n { out[y * n + x] = v }
+        }
+    } else if mode == DC {
+        let s: u32 = 0
+        let v: u32 = 128
+        if top { for x in 0..n { s += r[at - step + x].to_u32() } }
+        if left { for y in 0..n { s += r[at + y * step - 1].to_u32() } }
+        if top && left { v = (s + n.to_u32()) / (2 * n.to_u32()) }
+        else if top || left { v = (s + n.to_u32() / 2) / n.to_u32() }
+        for i in 0..n * n { out[i] = v.to_u8() }
+    } else {
+        let half = n / 2
+        let gx: i32 = 0
+        let gy: i32 = 0
+        for k in 0..half {
+            let m = (k + 1).to_i32()
+            gx += m * (r[at - step + half + k].to_i32() - r[at - step + half - 2 - k].to_i32())
+            gy += m * (r[at + (half + k) * step - 1].to_i32() - r[at + (half - 1 - k) * step - step - 1].to_i32())
+        }
+        let (b, c) = if n == 16 { ((5 * gx + 32) >> 6, (5 * gy + 32) >> 6) } else { ((34 * gx + 32) >> 6, (34 * gy + 32) >> 6) }
+        let a = 16 * (r[at + (n - 1) * step - 1].to_i32() + r[at - step + n - 1].to_i32())
+        let mid = half.to_i32() - 1
+        for y in 0..n {
+            let base = a + c * (y.to_i32() - mid) + 16 - b * mid
+            for x in 0..n { out[y * n + x] = clip((base + b * x.to_i32()) >> 5) }
+        }
+    }
+}
+
+/// The DC prediction of a chroma block, one value for each 4x4 quarter.
+@overflow(wrap)
+pub fn chroma_dc(r: [u8], at: u64, step: u64, left: bool, top: bool, mut out: [u8]) {
+    for q in 0u64..4 {
+        let qx = q % 2
+        let qy = q / 2
+        let t: u32 = 0
+        let l: u32 = 0
+        if top { for x in 0u64..4 { t += r[at - step + qx * 4 + x].to_u32() } }
+        if left { for y in 0u64..4 { l += r[at + (qy * 4 + y) * step - 1].to_u32() } }
+        // The two quarters off the diagonal look along one edge only.
+        let v = if top && left {
+            if qx == qy { (t + l + 4) >> 3 } else if qx == 1 { (t + 2) >> 2 } else { (l + 2) >> 2 }
+        } else if top { (t + 2) >> 2 } else if left { (l + 2) >> 2 } else { 128u32 }
+        for y in 0u64..4 { for x in 0u64..4 { out[(qy * 4 + y) * 8 + qx * 4 + x] = v.to_u8() } }
+    }
+}
+
+/// The thirteen pixels around a 4x4 block, in one line from the bottom of
+/// the left column (0-3) over the corner (4) to the end of the row above (5-12).
+@overflow(wrap)
+pub fn border(r: [u8], at: u64, step: u64, left: bool, top: bool, right: bool) -> [i32; 13] {
+    let e = [128i32; 13]
+    if left { for y in 0u64..4 { e[3 - y] = r[at + y * step - 1].to_i32() } }
+    if left && top { e[4] = r[at - step - 1].to_i32() }
+    if top {
+        for x in 0u64..4 { e[5 + x] = r[at - step + x].to_i32() }
+        for x in 4u64..8 { e[5 + x] = if right { r[at - step + x].to_i32() } else { e[8] } }
+    }
+    e
+}
+
+/// Predict a 4x4 block in one of the nine directions.
+@overflow(wrap)
+pub fn small_block(e: [i32; 13], mode: u64, left: bool, top: bool, mut out: [u8; 16]) {
+    if mode == 0 { for i in 0u64..16 { out[i] = e[5 + i % 4].to_u8() }; return }
+    if mode == 1 { for i in 0u64..16 { out[i] = e[3 - i / 4].to_u8() }; return }
+    if mode == 2 {
+        let t = e[5] + e[6] + e[7] + e[8]
+        let l = e[0] + e[1] + e[2] + e[3]
+        let v = if top && left { (t + l + 4) >> 3 } else if top { (t + 2) >> 2 } else if left { (l + 2) >> 2 } else { 128i32 }
+        for i in 0u64..16 { out[i] = v.to_u8() }
+        return
+    }
+    // `f` is smoothed over three neighbours, `g` over a pixel and the next one.
+    let f = [0i32; 13]
+    let g = [0i32; 13]
+    for i in 1u64..12 { f[i] = (e[i - 1] + 2 * e[i] + e[i + 1] + 2) >> 2 }
+    for i in 0u64..12 { g[i] = (e[i] + e[i + 1] + 1) >> 1 }
+    f[12] = (e[11] + 3 * e[12] + 2) >> 2
+    f[0] = (e[1] + 3 * e[0] + 2) >> 2
+    for y in 0u64..4 {
+        for x in 0u64..4 {
+            let v = if mode == 3 { f[6 + x + y] }
+            else if mode == 4 { f[4 + x - y] }
+            else if mode == 5 {
+                if 2 * x + 1 < y { f[5 - y] }
+                else if 2 * x + 1 == y { f[4] }
+                else if y % 2 == 0 { g[4 + x - y / 2] }
+                else { f[4 + x - y / 2] }
+            } else if mode == 6 {
+                if 2 * y + 1 < x { f[3 + x] }
+                else if 2 * y + 1 == x { f[4] }
+                else if x % 2 == 0 { g[3 + x / 2 - y] }
+                else { f[4 + x / 2 - y] }
+            } else if mode == 7 {
+                if y % 2 == 0 { g[5 + x + y / 2] } else { f[6 + x + y / 2] }
+            } else {
+                let z = x + 2 * y
+                if z > 5 { e[0] }
+                else if z == 5 { f[0] }
+                else if z % 2 == 0 { g[2 - y - x / 2] }
+                else { f[2 - y - x / 2] }
+            }
+            out[y * 4 + x] = v.to_u8()
+        }
+    }
+}

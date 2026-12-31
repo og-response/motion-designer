@@ -1,0 +1,10 @@
+Package {
+    name: "ovid_studio"
+    version: "0.1.0"
+    entry: "ovid_studio.main"
+    caps: [.Env, .Fs, .Process, .Stdio, .Scheduler]
+    ffi: Ffi { symbols: ["LoadLibraryExA", "GetProcAddress", "LocalAlloc", "LocalFree", "memcpy", "@indirect"] }
+    deps: [
+        Dep { name: "ovid" }
+    ]
+}

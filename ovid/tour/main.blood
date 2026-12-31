@@ -1,0 +1,398 @@
+/// The film that shows what ovid does: ten bars of music and what rings after.
+/// Every cut, bounce, word and burst is named by its beat, and the camera is
+/// pushed by the kicks heard in the track.
+namespace ovid_tour
+
+const INK: u32 = 0x0D0D0F
+const BONE: u32 = 0xEFEBE3
+const HOT: u32 = 0xFF4A1C
+const TURN: f32 = 6.2831855
+const SKIN: ovid.Skin = ovid.Skin { dark: 0x2C0604, main: HOT, edge: 0xFFC7A0, glint: 0xFFF3E6 }
+
+/// The beats the shots begin on. All goes black on `DARK`, the track drops on
+/// `TIME`, and its drums stop on `REST`.
+const DARK: f32 = 7.75
+const TIME: f32 = 8.0
+const SOLID: f32 = 16.0
+const WALL: f32 = 24.0
+const NAME: f32 = 36.0
+const REST: f32 = 40.0
+const END: f32 = 42.0
+/// Where the whole picture changes at once.
+const CUTS: [f32; 6] = [DARK, TIME, TIME + 4.0, SOLID, WALL, NAME]
+
+struct Tour {
+    bold: ovid.Font
+    mono: ovid.Font
+    beats: ovid.Beats
+    /// The lines of `petals` that the first shot shows.
+    code: Vec<str>
+}
+
+impl ovid.Film for Tour {
+    fn spec(f: Self) -> ovid.Spec { ovid.Spec { length: f.beats.when(END), moments: 17 } }
+
+    fn draw(f: Self, mut c: ovid.Canvas, t: f32) -> () {
+        let n = f.beats.cut(t, 60.0, CUTS)
+        c.clear(ovid.hex(if n < NAME { INK } else { BONE }))
+        let hit = f.punch(t)
+        let blow = f.blow(n)
+        let lean: f32 = if n.to_u64() % 2 == 0 { 0.011 } else { -0.011 }
+        let far = 26.0 * blow + if n < NAME { 5.0 * hit } else { 0.0 }
+        c.move_by(far * ovid.wander(t * 19.0, 1), far * ovid.wander(t * 19.0, 2))
+        c.around(960.0, 540.0, 1.0 + hit * (if n < NAME { 0.055 } else { 0.015f32 }) + 0.05 * blow, if n < NAME { hit * lean } else { 0.0 } + 0.02 * blow * ovid.wander(t * 15.0, 3))
+        if n < WALL { early(f, mut c, n, 1.0) } else if n < NAME { wall(f, mut c, n) } else { name(f, mut c, n - NAME) }
+    }
+
+    fn look(f: Self, t: f32) -> ovid.Look {
+        let n = f.beats.cut(t, 60.0, CUTS)
+        let hit = f.punch(t)
+        let blow = f.blow(n)
+        // On orange or on paper there is no dark for light to spill into.
+        let night = n < TIME || n >= TIME + 4.0 && n < NAME
+        ovid.Look {
+            glow: if night { 0.55 + 0.5 * hit + 0.8 * blow } else { 0.0 }
+            spread: 44.0
+            split: if n < NAME { 2.0 + 13.0 * hit + 26.0 * blow } else { 5.0 * hit * (1.0 - ovid.ramp(n, NAME, NAME + 1.0)) }
+            tear: 150.0 * f.slip(n)
+            // White at the drop; the ring bursts in the colour of its own fire.
+            flash: if n >= SOLID + 4.0 { 0.75 * after(f, n, SOLID + 4.0, 14.0) } else { 0.95 * after(f, n, TIME, 20.0) }
+            burn: ovid.hex(if n >= SOLID { 0xFF6A2C } else { 0xFFF4E4 })
+            shade: if night { 0.45 } else { 0.16 }
+            grain: if night { 2.6 } else { 1.8 }
+        }
+    }
+}
+
+/// 1 on beat `from`, gone soon after, and nothing before it.
+fn after(f: Tour, n: f32, from: f32, speed: f32) -> f32 { if n < from { 0.0 } else { (-since(f, n, from) * speed).exp() } }
+
+/// The two great blows: the drop, and the burst of the ring.
+fn Tour.blow(f: Tour, n: f32) -> f32 { std.f32.max(after(f, n, TIME, 5.0), 0.8 * after(f, n, SOLID + 4.0, 5.0)) }
+
+/// How badly the picture tears: for a few frames on the drum rolls, and where
+/// the colours change places.
+fn Tour.slip(f: Tour, n: f32) -> f32 {
+    let most: f32 = 0.0
+    for at in [6.0f32, 6.5, 7.0, 7.5, TIME + 4.0, WALL - 0.5, NAME - 0.5] {
+        if n >= at { most = std.f32.max(most, 1.0 - since(f, n, at) / 0.075) }
+    }
+    most
+}
+
+fn ground(mut c: ovid.Canvas, color: u32) { c.fill(ovid.rect(-90.0, -90.0, 2100.0, 1260.0), ovid.flat(ovid.hex(color))) }
+
+/// How hard the music pushes at `t`: every beat a little until the drums stop,
+/// a heard kick more.
+fn Tour.punch(f: Tour, t: f32) -> f32 {
+    let beat = if f.beats.count(t + 0.001) < REST { f.beats.pulse(t + 0.001, 0.25) * 0.5 } else { 0.0 }
+    std.f32.max(beat, std.f32.min(f.beats.kick(t + 0.001, 0.25) * 1.4, 1.0))
+}
+
+/// Something that jumps ahead by 1 on every beat and rests until the next.
+fn step(n: f32) -> f32 { n.floor() + ovid.snap((n - n.floor()) * 1.3) }
+
+/// Seconds from beat `from` to beat `n`.
+fn since(f: Tour, n: f32, from: f32) -> f32 { (n - from) * 60.0 / f.beats.bpm }
+
+/// The first three shots. `near` is how large the picture will be seen.
+fn early(f: Tour, mut c: ovid.Canvas, n: f32, near: f32) {
+    if n < DARK { edit(f, mut c, n) } else if n < TIME { ground(mut c, INK) } else if n < SOLID { time(f, mut c, n) } else { solid(f, mut c, n - SOLID, near) }
+}
+
+/// What stands in a line of the first shot from beat `at` on.
+struct Edit { at: f32, line: u64, shown: str, value: f32 }
+
+/// Two bars: four numbers on the left, on the right what the code under them
+/// draws. A number changes on every beat, and the picture with it. The last
+/// becomes `t`, and the camera falls into it on the strokes of the drum roll.
+fn edit(f: Tour, mut c: ovid.Canvas, n: f32) {
+    ground(mut c, INK)
+    let size: f32 = 88.0
+    let gap: f32 = 118.0
+    let left: f32 = 118.0
+    let top: f32 = 262.0
+    let wide = f.mono.width("0", size, 0.0)
+    let names: [str; 4] = ["let size = ", "let far  = ", "let many = ", "let turn = "]
+    let edits: [Edit; 9] = [
+        Edit { at: -9.0, line: 1, shown: "0", value: 0.0 }, Edit { at: -9.0, line: 2, shown: "1", value: 1.0 }
+        Edit { at: -9.0, line: 3, shown: "0", value: 0.0 }, Edit { at: 0.0, line: 0, shown: "400", value: 400.0 }
+        Edit { at: 1.0, line: 0, shown: "130", value: 130.0 }, Edit { at: 2.0, line: 1, shown: "290", value: 290.0 }
+        Edit { at: 3.0, line: 2, shown: "5", value: 5.0 }, Edit { at: 4.0, line: 2, shown: "12", value: 12.0 }
+        Edit { at: 5.0, line: 3, shown: "t", value: 0.0 }
+    ]
+    // The `t` the camera is after.
+    let tx = left + wide * 11.5
+    let ty = top + 3.0 * gap - size * 0.27
+    c.save()
+    // A step closer on the fifth beat, then a fall on each half beat.
+    let k = 1.0 + 0.1 * ovid.snap(n - 5.0)
+    for i in 0u64..4 { k = k * ovid.lerp(1.0, 1.85, ovid.snap((n - 6.0) * 2.0 - i.to_f32())) }
+    let aim = 0.1 * ovid.snap(n - 5.0) + 0.9 * ovid.snap((n - 6.0) * 2.0)
+    c.move_by((960.0 - tx) * aim, (540.0 - ty) * aim)
+    c.around(tx, ty, k, 0.0)
+    let values: [f32; 4] = [0.0, 0.0, 1.0, 0.0]
+    for line in 0u64..4 {
+        let y = top + line.to_f32() * gap
+        let now: u64 = 0
+        for i in 0..edits.len() {
+            if edits[i].line != line || n < edits[i].at { continue }
+            now = i
+            values[line] = ovid.lerp(values[line], edits[i].value, ovid.snap((n - edits[i].at) * 1.4))
+        }
+        let e = edits[now].clone()
+        c.text(f.mono, names[line], left, y, ovid.Type { size }, ovid.flat(ovid.hex(BONE).fade(0.62)))
+        // The number just typed is lit for its beat; the `t` stays lit.
+        let lit = if line == 3 && n >= 5.0 { 1.0 } else if n >= e.at + 1.0 { 0.0 } else { 1.0f32 }
+        let x = left + wide * 11.0
+        let long = wide * e.shown.len().to_f32()
+        let land = ovid.spring(since(f, n, e.at), 3.2, 0.55)
+        if lit > 0.0 {
+            let grow = 1.0 + 0.35 * (1.0 - land)
+            c.fill(ovid.rect(x + long / 2.0 - (long / 2.0 + 12.0) * grow, y - size * 0.27 - 56.0 * grow, (long + 24.0) * grow, 112.0 * grow), ovid.flat(ovid.hex(HOT)))
+        }
+        c.text(f.mono, e.shown, x, y, ovid.Type { size }, ovid.flat(ovid.hex(if lit > 0.0 { INK } else { BONE })))
+    }
+    for i in 0..f.code.len() {
+        c.text(f.mono, f.code[i], left, 738.0 + i.to_f32() * 46.0, ovid.Type { size: 31.0 }, ovid.flat(ovid.hex(BONE).fade(0.34)))
+    }
+    c.move_by(1390.0, 540.0)
+    // Where two meet there is twice the light.
+    c.blend(.Add)
+    let turn = if n >= 5.0 { f.beats.when(n) - f.beats.when(5.0) } else { 0.0 }
+    petals(mut c, values[0], values[1], values[2], turn * 1.0 - 1.5708, ovid.flat(ovid.hex(HOT)))
+    c.restore()
+}
+
+/// Where the ball is `m` beats into its shot. It lands on every beat: four
+/// bounces to the right, and four back.
+fn ball(m: f32) -> (f32, f32) {
+    let part = m - m.floor()
+    let y = 930.0 - 1240.0 * part * (1.0 - part)
+    if m < 4.0 { (-60.0 + m * 510.0, y) } else { (1980.0 - (m - 4.0) * 510.0, y) }
+}
+
+/// Two bars from the drop: the film's clock, a letter on each half beat, and a
+/// ball that is where the clock says. Halfway the colours change places.
+fn time(f: Tour, mut c: ovid.Canvas, n: f32) {
+    let m = n - TIME
+    let t = f.beats.when(n)
+    let turned = m >= 4.0
+    ground(mut c, if turned { INK } else { HOT })
+    let ink = ovid.hex(if turned { HOT } else { INK })
+    let size: f32 = 430.0
+    let wide = f.mono.width("0", size, 0.0)
+    let left = 960.0 - wide * 3.5
+    let y: f32 = 500.0
+    let go = ovid.spring(since(f, m, 0.0), 2.4, 0.75)
+    // The blow goes out through the frame in three waves.
+    for i in 0u64..3 {
+        let k = ovid.ramp(m, 0.1 * i.to_f32(), 1.0 + 0.1 * i.to_f32())
+        if k > 0.0 && k < 1.0 { c.stroke(ovid.circle(960.0, 540.0, 1700.0 * ovid.ease_out(k)), 52.0 * (1.0 - k), ovid.flat(ink)) }
+    }
+    // The `t` comes from the middle of the frame, larger than all of it.
+    let big = ovid.lerp(3400.0, size, go)
+    let bw = f.mono.width("t", big, 0.0)
+    c.text(f.mono, "t", ovid.lerp(960.0, left + wide / 2.0, go) - bw / 2.0, ovid.lerp(540.0 + 0.27 * 3400.0, y, go), ovid.Type { size: big }, ovid.flat(ink))
+    let whole = (t + 0.0005).to_u64()
+    let part = ((t + 0.0005 - whole.to_f32()) * 10.0).to_u64()
+    let shown: [(u64, str, f32); 4] = [(2, "=", 0.5), (4, "${whole}", 1.0), (5, ".", 1.5), (6, "${part}", 2.0)]
+    for (place, w, at) in shown {
+        if m < at { continue }
+        let land = ovid.spring(since(f, m, at), 3.0, 0.6)
+        let big = size * ovid.lerp(1.7, 1.0, land)
+        let x = left + wide * (place.to_f32() + 0.5)
+        c.text(f.mono, w, x - f.mono.width(w, big, 0.0) / 2.0, y - 0.36 * size + 0.36 * big, ovid.Type { size: big }, ovid.flat(ink))
+    }
+    // Four prints of the ball a beat, a ring where it landed, then the ball.
+    let from: u64 = if turned { 16 } else { 0 }
+    for p in from..(m * 4.0).to_u64() + 1 {
+        let (x, by) = ball(p.to_f32() / 4.0)
+        c.stroke(ovid.circle(x, by, 88.0), 5.0, ovid.flat(ink.fade(0.75)))
+    }
+    let since_land = m - m.floor()
+    let (lx, _) = ball(m.floor())
+    let wave = ovid.ease_out(since_land)
+    if m.floor() != 4.0 && wave < 1.0 { c.stroke(ovid.ellipse(lx, 1018.0, 90.0 + 360.0 * wave, 16.0 + 50.0 * wave), 12.0 * (1.0 - wave), ovid.flat(ink)) }
+    if m.floor() != 4.0 { chips(mut c, lx, 1018.0, since_land * 60.0 / f.beats.bpm, m.floor().to_u64(), ink) }
+    let (x, by) = ball(m)
+    let flat = 0.42 * (-since_land * 9.0).exp()
+    let grow = ovid.ease_in(ovid.ramp(m, 7.0, 8.0))
+    let r = ovid.lerp(90.0, 1500.0, grow * grow)
+    c.fill(ovid.ellipse(ovid.lerp(x, 960.0, grow), ovid.lerp(by + 88.0 * flat, 540.0, grow), r * (1.0 + flat * 0.7), r * (1.0 - flat)), ovid.flat(ink))
+}
+
+/// What a landing throws up, `s` seconds after it.
+fn chips(mut c: ovid.Canvas, x: f32, y: f32, s: f32, seed: u64, ink: ovid.Color) {
+    for i in 0u64..22 {
+        let r = seed * 131 + i * 5
+        let side = 14.0 + 30.0 * ovid.chance(r)
+        let px = x + (ovid.chance(r + 1) * 2.0 - 1.0) * 1500.0 * s
+        let py = y - (300.0 + 1500.0 * ovid.chance(r + 2)) * s + 2600.0 * s * s
+        c.save()
+        c.around(px, py, 1.0 - ovid.ramp(s, 0.25, 0.5), (ovid.chance(r + 3) - 0.5) * 24.0 * s)
+        c.fill(ovid.rect(px - side / 2.0, py - side / 2.0, side, side * 0.6), ovid.flat(ink))
+        c.restore()
+    }
+}
+
+/// Two bars: a solid thing. It turns a step on every beat, cracks wider each
+/// time, bursts on the fifth, is whole again on the seventh and cracks once
+/// more on the half beat the drums throw in before the next shot.
+fn solid(f: Tour, mut c: ovid.Canvas, m: f32, near: f32) {
+    ground(mut c, INK)
+    let come = ovid.spring(since(f, m, 0.0), 1.3, 0.8)
+    let extra = m >= 7.5 && m < 8.0
+    let part = if extra { m - 7.5 } else { m - m.floor() }
+    let crack = if extra { 0.3 } else if m < 1.0 { 0.0 } else if m < 4.0 { 0.1 * m.floor() } else if m < 6.0 { 0.0 } else { 0.14f32 }
+    let burst = ovid.snap(ovid.ramp(m, 4.0, 5.0)) - ovid.ease_in(ovid.ramp(m, 5.0, 6.0))
+    let open = crack * (-part * 5.0).exp() + 0.68 * (if m >= 4.0 { burst } else { 0.0 })
+    let fine: u64 = if near > 0.5 { 72 } else { 24 }
+    // What is inside shines out through the cracks.
+    let heat = std.f32.min(open * 1.5, 1.0)
+    if heat > 0.01 {
+        c.save()
+        c.blend(.Add)
+        c.fill(ovid.circle(960.0, 540.0, 1000.0), ovid.radial(960.0, 540.0, 1000.0, ovid.hex(HOT).fade(heat), ovid.hex(HOT).fade(0.0)))
+        c.restore()
+    }
+    c.ring(ovid.Ring { x: 960.0, y: 540.0, size: ovid.lerp(1500.0, 400.0, come), spin: 0.5 + step(m) * 0.62 + m * 0.05, tilt: 0.95 - m * 0.14, open: open, fine: fine }, SKIN)
+    if m >= 4.0 && near > 0.5 { sparks(mut c, since(f, m, 4.0)) }
+}
+
+/// Sparks from the burst, `s` seconds after it.
+fn sparks(mut c: ovid.Canvas, s: f32) {
+    c.save()
+    c.blend(.Add)
+    for i in 0u64..150 {
+        let a = ovid.chance(i * 3) * TURN
+        let fast = 0.25 + 0.75 * ovid.chance(i * 3 + 1)
+        // Air slows them, and they go out one by one.
+        let r = 260.0 + 1250.0 * fast * (1.0 - (-s * 2.6).exp())
+        let last = 0.5 + 1.3 * ovid.chance(i * 3 + 2)
+        let left = 1.0 - s / last
+        if left <= 0.0 { continue }
+        let color = ovid.hex(HOT).mix(ovid.hex(0xFFE8C8), left * left)
+        c.fill(ovid.circle(960.0 + r * a.cos(), 540.0 + r * a.sin() + 160.0 * s * s, 2.0 + 6.5 * left * fast), ovid.flat(color))
+    }
+    c.restore()
+}
+
+/// Which frames of the wall the camera looks at, a beat each from the third.
+const LOOKS: [(f32, f32); 8] = [(0.0, 0.0), (1.0, 1.0), (-1.0, 0.0), (1.0, -1.0), (0.0, 1.0), (-1.0, -1.0), (1.0, 0.0), (0.0, 0.0)]
+
+/// Three bars: the camera backs off, and the shot was one frame of many, all
+/// drawn at the same time. It looks at six others; then four words.
+fn wall(f: Tour, mut c: ovid.Canvas, n: f32) {
+    let m = n - WALL
+    let back = ovid.ease_in_out(ovid.ramp(m, 0.0, 1.8))
+    let shut = ovid.snap(m - 8.0)
+    let over = 5.4 - 2.6 * ovid.snap(m - 2.0) + 2.6 * shut
+    let k = 1.0 / ovid.lerp(1.0, over, back)
+    let (look_x, look_y) = (0.0f32, 0.0f32)
+    for i in 1u64..8 {
+        let go = ovid.snap(m - 1.0 - i.to_f32())
+        look_x = look_x + (LOOKS[i].0 - LOOKS[i - 1].0) * 2010.0 * go
+        look_y = look_y + (LOOKS[i].1 - LOOKS[i - 1].1) * 1130.0 * go
+    }
+    c.save()
+    c.around(960.0, 540.0, k, 0.0)
+    c.move_by(-look_x, -look_y)
+    for gy in 0..7 {
+        for gx in 0..7 {
+            let x = (gx.to_f32() - 3.0) * 2010.0
+            let y = (gy.to_f32() - 3.0) * 1130.0
+            if std.f32.abs(x - look_x) - 960.0 > 960.0 / k || std.f32.abs(y - look_y) - 540.0 > 540.0 / k { continue }
+            let own = ovid.chance(gx * 31 + gy * 7 + 5) * 24.0 + m
+            c.save()
+            c.move_by(x, y)
+            c.clip(0.0, 0.0, 1920.0, 1080.0)
+            if gx == 3 && gy == 3 { solid(f, mut c, 7.999 + m, 1.0 - back) } else { early(f, mut c, own - (own / 23.9).floor() * 23.9, 0.2) }
+            c.restore()
+        }
+    }
+    c.restore()
+    if m < 8.0 { return }
+    c.fill(ovid.rect(-60.0, -60.0, 2040.0, 1200.0), ovid.flat(ovid.hex(INK).fade(0.8 * shut)))
+    let size: f32 = 214.0
+    let tight: f32 = -0.03
+    let left = 960.0 - f.bold.width("All cores at once", size, tight) / 2.0
+    let words: [(str, str); 4] = [("", "All"), ("All ", "cores"), ("All cores ", "at"), ("All cores at ", "once")]
+    for i in 0u64..4 {
+        let at = 8.0 + i.to_f32()
+        if m < at { continue }
+        let (before, word) = words[i]
+        let land = ovid.spring(since(f, m, at), 3.0, 0.62)
+        let big = size * ovid.lerp(1.14, 1.0, land)
+        let wide = f.bold.width(word, size, tight)
+        let x = left + f.bold.width(before, size, tight) + wide / 2.0
+        c.text(f.bold, word, x - f.bold.width(word, big, tight) / 2.0, 616.0 - 0.36 * size + 0.36 * big, ovid.Type { size: big, gap: tight }, ovid.flat(ovid.hex(if i == 3 { HOT } else { BONE }).fade(ovid.ramp(m, at - 0.01, at + 0.08))))
+    }
+}
+
+/// The last bar and its echo: the ring lands as the O of the name, the rest of
+/// it comes out on the next beat, and the line under it on the third. The ring
+/// takes the last two strokes, and then all is still.
+fn name(f: Tour, mut c: ovid.Canvas, m: f32) {
+    ground(mut c, BONE)
+    let s = since(f, m, 0.0)
+    let rest = ovid.spring(s, 1.1, 0.82)
+    let size: f32 = 560.0
+    let gap: f32 = -0.035
+    let word = f.bold.width("vid", size, gap)
+    let radius: f32 = 172.0
+    let full = radius * 2.72 + 34.0 + word
+    let left = 960.0 - full / 2.0
+    let base: f32 = 640.0
+    let ox = left + radius * 1.36
+    let oy = base - 204.0
+    let slide = ovid.spring(since(f, m, 1.0), 1.7, 0.85)
+    let rx = ovid.lerp(960.0, ox, slide)
+    let rr = ovid.lerp(430.0, radius, slide) * (1.0 + 0.1 * f.punch(f.beats.when(m + NAME)))
+    // The rest of the name slides out from behind the ring.
+    if m > 1.0 {
+        let out = ovid.spring(since(f, m, 1.0), 1.5, 0.8)
+        c.save()
+        c.clip(rx + rr * 1.1, 0.0, 1920.0, 1080.0)
+        c.text(f.bold, "vid", ovid.lerp(ox - word, left + radius * 2.72 + 34.0, out), base, ovid.Type { size, gap }, ovid.flat(ovid.hex(INK)))
+        c.restore()
+    }
+    let away = (1.0 - rest) * 2.4
+    // The ring lies on the paper and throws a shadow.
+    let ry = ovid.lerp(540.0, oy, slide)
+    c.push()
+    c.ring(ovid.Ring { x: rx, y: ry, size: rr, spin: away * 1.6, tilt: away, open: 0.0, fine: 36 }, SKIN)
+    c.pop(ovid.Finish { alpha: 0.42, blur: rr * 0.13, dx: rr * 0.06, dy: rr * 0.16, tint: .Some(ovid.hex(0x3A0D04)) })
+    c.ring(ovid.Ring { x: rx, y: ry, size: rr, spin: away * 1.6, tilt: away, open: 0.0, fine: 84 }, SKIN)
+    let say = ovid.snap(ovid.ramp(m, 2.0, 3.0))
+    if say > 0.0 {
+        c.save()
+        c.clip(0.0, 780.0, 1920.0, 120.0)
+        c.text(f.bold, "Films from code. Native, in Blood.", 960.0, 858.0 + (1.0 - say) * 100.0, ovid.Type { size: 78.0, align: .Center, gap: -0.015 }, ovid.flat(ovid.hex(INK)))
+        c.restore()
+    }
+}
+
+fn tour(music: ovid.Mix) -> Tour needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let .Some(bold) = ovid.Font.parse(std.sys.Fs.read("tour/fonts/Inter-Display.ttf")?) else { fail std.Malformed { at: 0 } }
+    let .Some(mono) = ovid.Font.parse(std.sys.Fs.read("tour/fonts/JetBrainsMono-Medium.ttf")?) else { fail std.Malformed { at: 0 } }
+    // The body of `petals`, without the margin it has there.
+    let code = Vec.new<str>()
+    for l in std.text.lines(std.sys.Fs.read_text("tour/petals.blood")?) { if l.starts_with("    ") { code.push("${l[4..]}") } }
+    // The file of the music begins on a bar.
+    Tour { bold, mono, beats: ovid.Beats { first: 0.0, ..music.beats() }, code }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError, std.Malformed } {
+    let .Some(music) = ovid.Mix.from_wav(std.sys.Fs.read("tour/music/killa-krusher.wav")?) else { fail std.Malformed { at: 0 } }
+    if (std.sys.Env.arg(0u64) ?? "") == "beats" {
+        heard(music)
+        return
+    }
+    let film = tour(music)?
+    if (std.sys.Env.arg(0u64) ?? "") == "speed" {
+        speed(film)
+        return
+    }
+    provide { std.tasks.PoolTasks } { ovid.run(film, .Some(music.encode()))? }
+}

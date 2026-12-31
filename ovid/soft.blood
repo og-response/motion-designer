@@ -1,0 +1,205 @@
+/// Layers that are blurred. A layer is shrunk while it is drawn, the small
+/// copy is blurred, and that is stretched back where it is wanted: a wide blur
+/// has no detail to lose, so it costs no more than a narrow one.
+namespace ovid
+
+struct Soft {
+    /// Four numbers to a pixel, or with a tint only how solid it is.
+    small: Vec<f32>
+    w: u64
+    h: u64
+    tint: Option<u32>
+    /// The first pixel of the canvas it may reach.
+    x: i64
+    y: i64
+    /// Where the small copy begins on the canvas, and one over its scale.
+    ox: f32
+    oy: f32
+    inv: f32
+    /// Which two of the small columns, and of the rows, each pixel from there
+    /// on lies between, and how near it is to the second.
+    left: Vec<u32>
+    far: Vec<f32>
+    upper: Vec<u32>
+    under: Vec<f32>
+}
+
+/// The bell to blur with, `r` pixels to each side, all of it 1.
+fn bell(s: f32, r: u64) -> Vec<f32> {
+    let g = Vec.with_capacity<f32>(2 * r + 1)
+    let sum: f32 = 0.0
+    for i in 0..2 * r + 1 {
+        let d = i.to_f32() - r.to_f32()
+        g.push((-d * d / (2.0 * s * s)).exp())
+        sum = sum + g[i]
+    }
+    for i in 0..g.len() { g[i] = g[i] / sum }
+    g
+}
+
+/// Blur what the ops of a take from `from` on draw within `a`, `sigma` wide,
+/// and move it by `by`. With `tint` its shape alone counts. Returns it with the
+/// pixels it reaches of a canvas `h` high.
+@overflow(wrap)
+fn Strip.soften(mut s: Strip, t: Take, from: u64, a: Area, h: u64, sigma: f32, by: (f32, f32), tint: Option<u32>) -> (Soft, Area) {
+    let f: u64 = 1
+    while sigma / f.to_f32() > 3.0 && f < 64 { f *= 2 }
+    let sharp = sigma / f.to_f32()
+    let r = (sharp * 3.0).ceil().to_u64()
+    // The small copy, with room around for the blur to spread.
+    let sx = a.x0 / f
+    let sy = a.y0 / f
+    let nw = (a.x1 + f - 1) / f - sx
+    let nh = (a.y1 + f - 1) / f - sy
+    let wide = nw + 2 * r + 2
+    let high = nh + 2 * r + 2
+    let parts: u64 = if tint is .Some(_) { 1 } else { 4 }
+    let row = wide * parts
+    let small = Vec.filled<f32>(row * high, 0.0f32)
+    let scale = 1.0 / (f * f).to_f32()
+    let top = a.y0
+    while top < a.y1 {
+        let rows = std.num.min(a.y1 - top, TALL)
+        s.window(top, rows)
+        for v in mut s.flat { v = 0 }
+        s.play(t, from, t.ops.len())
+        for y in top..top + rows {
+            s.ready(y, a.x0, a.x1)
+            let line = (y - top) * s.w
+            let to = (y / f - sy + r + 1) * row
+            for x in 0..nw {
+                let px = s.px[line + std.num.max((sx + x) * f, a.x0)..line + std.num.min((sx + x + 1) * f, a.x1)]
+                let o = to + (x + r + 1) * parts
+                if parts == 1 {
+                    let sum: u32 = 0
+                    for p in px { sum += p >> 24 }
+                    small[o] = small[o] + sum.to_i32().to_f32() * scale
+                    continue
+                }
+                let sum = sum_of(px)
+                if sum == [0u32; 4] { continue }
+                std.simd.f32x4.store_slice(std.simd.f32x4.load_slice(small, o) + std.simd.u32x4.to_f32(std.simd.u32x4.from_array(sum)) * std.simd.f32x4.splat(scale), mut small, o)
+            }
+        }
+        top += rows
+    }
+    let g = bell(sharp, r)
+    let half = Vec.filled<f32>(row * high, 0.0f32)
+    for y in r + 1..r + 1 + nh {
+        for k in 0..2 * r + 1 {
+            // Only the middle columns hold anything; column x takes x + k - r.
+            let q = g[k]
+            let part = small[y * row + (r + 1) * parts..y * row + (r + 1 + nw) * parts]
+            let to = y * row + (2 * r + 1 - k) * parts
+            for i in 0..part.len() { half[to + i] = half[to + i] + part[i] * q }
+        }
+    }
+    for v in mut small { v = 0.0 }
+    for y in 0..high {
+        for k in 0..2 * r + 1 {
+            if y + k < r + r + 1 || y + k - r >= r + 1 + nh { continue }
+            let q = g[k]
+            let part = half[(y + k - r) * row..(y + k - r + 1) * row]
+            for i in 0..row { small[y * row + i] = small[y * row + i] + part[i] * q }
+        }
+    }
+    let ox = (sx.to_f32() - r.to_f32() - 1.0) * f.to_f32() + by.0
+    let oy = (sy.to_f32() - r.to_f32() - 1.0) * f.to_f32() + by.1
+    let x = std.num.max(ox.to_i64(), 0)
+    let y = std.num.max(oy.to_i64(), 0)
+    let x1 = std.num.min(ox.to_i64() + (wide * f).to_i64(), s.w.to_i64())
+    let y1 = std.num.min(oy.to_i64() + (high * f).to_i64(), h.to_i64())
+    let (left, far) = between_two(x, x1, ox, 1.0 / f.to_f32(), wide)
+    let (upper, under) = between_two(y, y1, oy, 1.0 / f.to_f32(), high)
+    let reach = Area { x0: x.to_u64(), y0: y.to_u64(), x1: std.num.max(x1, 0).to_u64(), y1: std.num.max(y1, 0).to_u64() }
+    (Soft { small, w: wide, h: high, tint, x, y, ox, oy, inv: 1.0 / f.to_f32(), left, far, upper, under }, reach)
+}
+
+/// For pixels `from` to `to` of a picture stretched from `n` numbers, the first
+/// of which lies at `at`: the number before each and the way to the next.
+fn between_two(from: i64, to: i64, at: f32, inv: f32, n: u64) -> (Vec<u32>, Vec<f32>) {
+    let (first, far) = (Vec.new<u32>(), Vec.new<f32>())
+    let i = from
+    while i < to {
+        let u = less(more((i.to_f32() + 0.5 - at) * inv - 0.5, 0.0), (n - 1).to_f32() - 0.001)
+        first.push(u.to_u32())
+        far.push(u - u.floor())
+        i += 1
+    }
+    (first, far)
+}
+
+/// Lay a blurred layer on the rows in work.
+@overflow(wrap)
+fn Strip.lay_soft(mut s: Strip, l: Soft, a: Area, alpha: f32, blend: Blend) {
+    let parts: u64 = if l.tint is .Some(_) { 1 } else { 4 }
+    let row = l.w * parts
+    if s.mix.len() < row + 8 { s.mix = Vec.filled<f32>(row + 8, 0.0f32) }
+    for y in a.y0..a.y1 {
+        let r = (y.to_i64() - l.y).to_u64()
+        let j = l.upper[r].to_u64()
+        let q = l.under[r]
+        let p = l.small[j * row..(j + 1) * row]
+        let o = l.small[(j + 1) * row..(j + 2) * row]
+        let top: f32 = 0.0
+        for i in 0..row { let v = (p[i] + (o[i] - p[i]) * q); s.mix[i] = v; top = more(top, v) }
+        // The pieces that take any.
+        for k in a.x0 / PIECE..(a.x1 - 1) / PIECE + 1 {
+            if s.idle((y - s.top) * s.pieces + k) { continue }
+            let (from, to) = (std.num.max(k * PIECE, a.x0), std.num.min(k * PIECE + PIECE, a.x1))
+            let c = (from.to_i64() - l.x).to_u64()
+            let n = to - from
+            if l.tint is .Some(v) {
+                if top < 0.25 { continue }
+                let most: f32 = 0.0
+                for i in 0..n { let e = l.left[c + i].to_u64(); let m = s.mix[e] + (s.mix[e + 1] - s.mix[e]) * l.far[c + i]; s.wide[i] = m; most = more(most, m) }
+                if most < 0.25 { continue }
+                shade_row(s.wide[0..(n + 7) / 8 * 8], v, y, from, mut s.row)
+            } else {
+                // Too little for one step of 255 even where it is rounded up.
+                if top * alpha < 1.0 / 64.0 { continue }
+                for i in 0..n {
+                    let e = l.left[c + i].to_u64() * 4
+                    let m = std.simd.f32x4.load_slice(s.mix, e)
+                    let b = std.simd.f32x4.load_slice(s.mix, e + 4)
+                    // A little uneven rounding, so a wide glow has no bands.
+                    let d = TILE[(y % 8) * 8 + (from + i) % 8].to_f32() / 64.0
+                    let v = std.simd.u32x4.to_array(std.simd.f32x4.to_u32((m + (b - m) * std.simd.f32x4.splat(l.far[c + i])) * std.simd.f32x4.splat(alpha) + std.simd.f32x4.splat(d)))
+                    let all = std.num.min(v[3], 255)
+                    s.row[i] = (all << 24) | (std.num.min(v[2], all) << 16) | (std.num.min(v[1], all) << 8) | std.num.min(v[0], all)
+                }
+            }
+            s.ready(y, from, to)
+            let at = (y - s.top) * s.w
+            lay(mut s.px[at + from..at + to], s.row[0..n], blend)
+        }
+    }
+}
+
+/// The colour `v` as solid as `much` says, 0 to 255, for pixels from `x` on in
+/// row `y`, in eights.
+@overflow(wrap)
+fn shade_row(much: [f32], v: u32, y: u64, x: u64, mut out: [u32]) {
+    // A little uneven rounding, so that a wide one has no bands.
+    let tile: [f32; 8] = [0.0; 8]
+    for i in 0u64..8 { tile[i] = (TILE[(y % 8) * 8 + (x + i) % 8].to_f32() + 0.5) / 64.0 }
+    let up = std.simd.f32x8.from_array(tile)
+    let (a, r, g, b) = ((v >> 24).to_f32() / 255.0, ((v >> 16) & 255).to_f32() / 255.0, ((v >> 8) & 255).to_f32() / 255.0, (v & 255).to_f32() / 255.0)
+    let i: u64 = 0
+    while i + 8 <= much.len() {
+        let k = std.simd.f32x8.load_slice(much, i)
+        let solid = std.simd.f32x8.to_u32(k * all(a) + up) << bits(24)
+        let red = std.simd.f32x8.to_u32(k * all(r) + up) << bits(16)
+        let green = std.simd.f32x8.to_u32(k * all(g) + up) << bits(8)
+        std.simd.u32x8.store_slice(solid | red | green | std.simd.f32x8.to_u32(k * all(b) + up), mut out, i)
+        i += 8
+    }
+}
+
+/// The sum of a run of up to 256 pixels: blue, green, red and how solid.
+@inline(always) @overflow(wrap)
+fn sum_of(px: [u32]) -> [u32; 4] {
+    let (rb, ag) = (0u32, 0u32)
+    for p in px { rb += p & 0xFF00FF; ag += (p >> 8) & 0xFF00FF }
+    [rb & 0xFFFF, ag & 0xFFFF, rb >> 16, ag >> 16]
+}
