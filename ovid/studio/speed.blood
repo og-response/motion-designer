@@ -1,0 +1,45 @@
+/// Where a film's time goes, shot by shot.
+namespace ovid_studio
+
+/// `ovid speed STORY.json [SHOT]`, all shots or one of them, from 1.
+fn speed(f: Film, only: u64) -> str {
+    let s = f.spec
+    let c = ovid.Canvas.new(s.w, s.h)
+    let b = ovid.Blur.new()
+    let out = "shot        moments  draw  finish  encode   ms a frame\n"
+    let all: [u64; 4] = [0, 0, 0, 0]
+    let frames: u64 = 0
+    for i in 0..f.scenes.len() {
+        if only > 0 && i + 1 != only { continue }
+        let own: [u64; 4] = [0, 0, 0, 0]
+        let from = (f.seconds(f.scenes[i].from) * s.fps.to_f32()).to_u64()
+        let to = std.num.min((f.seconds(f.scenes[i].from + f.scenes[i].long) * s.fps.to_f32()).to_u64(), s.frames())
+        let n: u64 = 12
+        for k in 0..n {
+            let t = ovid.timed(f, s, std.num.max(from + (to - from) * (2 * k + 1) / (2 * n), 1), mut c, mut b)
+            own[0] += t.draw
+            own[1] += t.finish
+            own[2] += t.encode
+            own[3] += t.moments
+        }
+        out.push("${i + 1} ${pad(f.scenes[i].kind.word(), 8)}${line(own, n)}")
+        for k in 0u64..4 { all[k] += own[k] * (to - from) / n }
+        frames += to - from
+    }
+    out.push("film      ${line(all, std.num.max(frames, 1))}")
+    out
+}
+
+fn line(t: [u64; 4], n: u64) -> str {
+    let out = pad(tenth(t[3].to_f32() / n.to_f32()), 9)
+    let sum: u64 = 0
+    for v in t[0..3] { sum += v; out.push(pad(tenth(v.to_f32() / n.to_f32() / 1.0e6), 8)) }
+    out.push("${tenth(sum.to_f32() / n.to_f32() / 1.0e6)}\n")
+    out
+}
+
+fn pad(s: str, n: u64) -> str {
+    let out = s.clone()
+    while out.len() < n { out.push(" ") }
+    out
+}

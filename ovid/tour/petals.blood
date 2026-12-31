@@ -1,0 +1,12 @@
+/// The picture the first shot edits. The shot shows these very lines, and calls
+/// them with the numbers it shows above them.
+namespace ovid_tour
+
+fn petals(mut c: ovid.Canvas, size: f32, far: f32, many: f32, turn: f32, hot: ovid.Paint) {
+    for i in 0..many.ceil().to_u64() {
+        let a = turn + i.to_f32() / many * TURN
+        let x = far * a.cos()
+        let y = far * a.sin()
+        c.fill(ovid.circle(x, y, size), hot)
+    }
+}

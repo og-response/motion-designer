@@ -1,0 +1,11 @@
+/// What ovid hears in the tour's music.
+namespace ovid_tour
+
+/// `ovid_tour.main beats`.
+fn heard(music: ovid.Mix) needs { std.sys.Stdio } {
+    let began = std.perf.now_ns()
+    let b = music.beats()
+    std.sys.Stdio.eprintln("${b.bpm} beats a minute, bars from ${b.first} s, ${b.low.len()} low strokes and ${b.high.len()} high ones, heard in ${(std.perf.now_ns() - began) / 1000000} ms")
+    for h in b.low { std.sys.Stdio.eprintln("low  beat ${b.count(h.at)}  ${h.at} s  ${h.hard}") }
+    for h in b.high { std.sys.Stdio.eprintln("high beat ${b.count(h.at)}  ${h.at} s  ${h.hard}") }
+}

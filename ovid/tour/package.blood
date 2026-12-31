@@ -1,0 +1,9 @@
+Package {
+    name: "ovid_tour"
+    version: "0.1.0"
+    entry: "ovid_tour.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "ovid" }
+    ]
+}

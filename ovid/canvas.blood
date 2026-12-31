@@ -1,0 +1,662 @@
+/// The canvas a film draws on: fills, strokes, text, images and layers. It
+/// keeps what is drawn as shapes in its own pixels, a `Take`; a `Strip` makes
+/// the picture of it.
+namespace ovid
+
+@derive(Copy)
+struct State { m: Matrix, alpha: f32, blend: Blend, clip: Area }
+
+/// A layer begun and not yet laid down: what was before it.
+@derive(Copy)
+struct Layer { now: State, depth: u64, at: Mark }
+
+@derive(Copy)
+pub enum Cap { Round, Flat, Square }
+
+@derive(Copy)
+pub enum Align { Left, Center, Right }
+
+/// What a canvas does with what is drawn on it.
+@derive(Copy, Eq)
+enum Stage {
+    /// Keep it, images too.
+    Whole
+    /// Keep it, and ask for the images again.
+    Early
+    /// Pass by all but the images: they are being asked for.
+    Again
+    /// Keep it for a card, which has the images itself.
+    Card
+}
+
+pub struct Canvas {
+    w: u64
+    h: u64
+    /// The finished pixels. `settle` first: those of an even piece may be old.
+    px: Vec<u32>
+    /// The one colour of each piece of each row, or `MIXED`.
+    flat: Vec<u32>
+    /// Pieces in a row.
+    pieces: u64
+    now: State
+    saved: Vec<State>
+    under: Vec<Layer>
+    /// What was drawn since the last pixels were made.
+    take: Take
+    stage: Stage
+    /// While images are asked for: the next op to draw, and how many images
+    /// come first that the take no longer has.
+    at: u64
+    skip: u64
+    /// The names of the images a card has, and those it must be given.
+    album: Vec<u64>
+    fresh: Vec<Image>
+    strip: Strip
+    /// Where layers are drawn that are blurred.
+    aside: Option<Strip>
+    /// The box around the edges or faces being added.
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    lines: Lines
+    glyph: ovel.ttf.Outline
+    shape: Path
+    segs: Vec<Seg>
+}
+
+pub fn Canvas.new(w: u64, h: u64) -> Canvas { canvas_of(w, h, h) }
+
+/// A canvas that a film can only tell a card what to draw on: it has no pixels.
+fn Canvas.for_card(w: u64, h: u64) -> Canvas { canvas_of(w, h, 0) }
+
+fn canvas_of(w: u64, h: u64, rows: u64) -> Canvas {
+    let c = Canvas {
+        w, h
+        px: Vec.filled<u32>(w * rows, 0u32)
+        flat: Vec.filled<u32>((w + PIECE - 1) / PIECE * rows, 0u32)
+        pieces: (w + PIECE - 1) / PIECE
+        now: State { m: Matrix.none(), alpha: 1.0, blend: .Over, clip: Area { x0: 0, y0: 0, x1: w, y1: h } }
+        saved: Vec.new<State>()
+        under: Vec.new<Layer>()
+        take: Take.new()
+        stage: .Whole
+        at: 0
+        skip: 0
+        album: Vec.new<u64>()
+        fresh: Vec.new<Image>()
+        strip: Strip.new(w)
+        aside: .None
+        x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0
+        lines: Lines.new()
+        glyph: ovel.ttf.Outline.new()
+        shape: Path.new()
+        segs: Vec.new<Seg>()
+    }
+    c.start()
+    c
+}
+
+// ---- Pixels ----
+
+/// Make the pixels of all that was drawn since.
+fn Canvas.land(mut c: Canvas) {
+    if c.take.ops.is_empty() { return }
+    let y: u64 = 0
+    while y < c.h {
+        let rows = std.num.min(c.h - y, TALL)
+        c.strip.window(y, rows)
+        c.lift(y, rows)
+        c.strip.play(c.take, 0, c.take.ops.len())
+        c.lay_strip(y, rows)
+        y += rows
+    }
+    c.take.clear()
+}
+
+/// Bring rows of the picture into the strip.
+fn Canvas.lift(mut c: Canvas, y: u64, rows: u64) {
+    let _ = std.slice.copy_from(mut c.strip.px[0..rows * c.w], c.px[y * c.w..(y + rows) * c.w])
+    let _ = std.slice.copy_from(mut c.strip.flat[0..rows * c.pieces], c.flat[y * c.pieces..(y + rows) * c.pieces])
+}
+
+/// Put the strip's rows into the picture.
+fn Canvas.lay_strip(mut c: Canvas, y: u64, rows: u64) { store(c.strip.px, c.strip.flat, mut c.px, mut c.flat, c.w, c.pieces, y, rows) }
+
+/// Put rows of a strip into a picture, of the even pieces only their colour.
+@overflow(wrap)
+fn store(px: [u32], flat: [u32], mut to: [u32], mut even: [u32], w: u64, pieces: u64, y: u64, rows: u64) {
+    for r in 0..rows {
+        for p in 0..pieces {
+            let v = flat[r * pieces + p]
+            even[(y + r) * pieces + p] = v
+            if v != MIXED { continue }
+            let from = p * PIECE
+            let n = std.num.min(w - from, PIECE)
+            let at = r * w + from
+            let _ = std.slice.copy_from(mut to[(y + r) * w + from..(y + r) * w + from + n], px[at..at + n])
+        }
+    }
+}
+
+/// Make the pixels of all that was drawn, for whoever reads `px`.
+pub fn Canvas.settle(mut c: Canvas) {
+    if c.stage != Stage.Whole { return }
+    c.land()
+    for i in 0..c.flat.len() {
+        let x = i % c.pieces * PIECE
+        fill_piece(mut c.px, mut c.flat, i, i / c.pieces * c.w + x, std.num.min(c.w - x, PIECE))
+    }
+}
+
+// ---- State ----
+
+/// Remember the matrix, opacity, blend and clip until `restore`.
+pub fn Canvas.save(mut c: Canvas) { c.saved.push(c.now) }
+pub fn Canvas.restore(mut c: Canvas) {
+    if c.saved.is_empty() { return }
+    c.now = c.saved[c.saved.len() - 1]
+    c.saved.truncate(c.saved.len() - 1)
+}
+
+pub fn Canvas.apply(mut c: Canvas, m: Matrix) { c.now.m = c.now.m.then(m) }
+pub fn Canvas.move_by(mut c: Canvas, x: f32, y: f32) { c.apply(Matrix { e: x, f: y, ..Matrix.none() }) }
+pub fn Canvas.zoom(mut c: Canvas, x: f32, y: f32) { c.apply(Matrix { a: x, d: y, ..Matrix.none() }) }
+/// Turn clockwise, in radians.
+pub fn Canvas.turn(mut c: Canvas, angle: f32) {
+    let s = angle.sin()
+    let k = angle.cos()
+    c.apply(Matrix { a: k, b: s, c: -s, d: k, e: 0.0, f: 0.0 })
+}
+/// Scale and turn around a point.
+pub fn Canvas.around(mut c: Canvas, x: f32, y: f32, scale: f32, angle: f32) {
+    c.move_by(x, y)
+    c.turn(angle)
+    c.zoom(scale, scale)
+    c.move_by(-x, -y)
+}
+/// Everything after is `a` as solid.
+pub fn Canvas.fade(mut c: Canvas, a: f32) { c.now.alpha = c.now.alpha * std.f32.clamp(a, 0.0, 1.0) }
+pub fn Canvas.blend(mut c: Canvas, b: Blend) { c.now.blend = b }
+
+/// Draw only inside a rectangle. It stays upright, whatever the matrix turns.
+pub fn Canvas.clip(mut c: Canvas, x: f32, y: f32, w: f32, h: f32) {
+    let (ax, ay) = c.now.m.at(x, y)
+    let (bx, by) = c.now.m.at(x + w, y + h)
+    let k = c.now.clip
+    c.now.clip = Area {
+        x0: std.num.max(k.x0, pixel(std.f32.min(ax, bx), c.w)), y0: std.num.max(k.y0, pixel(std.f32.min(ay, by), c.h))
+        x1: std.num.min(k.x1, pixel(std.f32.max(ax, bx), c.w)), y1: std.num.min(k.y1, pixel(std.f32.max(ay, by), c.h))
+    }
+}
+
+fn pixel(v: f32, most: u64) -> u64 { std.f32.clamp((v + 0.5).floor(), 0.0, most.to_f32()).to_u64() }
+
+/// Cover the whole canvas, whatever the matrix and clip.
+pub fn Canvas.clear(mut c: Canvas, color: Color) {
+    if c.stage == Stage.Again { return }
+    if c.under.is_empty() {
+        // Nothing of what was before is seen again.
+        let gone = c.take.gone + c.take.asks
+        c.take.clear()
+        c.take.gone = gone
+    }
+    let all = Area { x0: 0, y0: 0, x1: c.w, y1: c.h }
+    c.take.ops.push(Op { what: .Clear { v: pack(color, 1.0) }, area: all, clip: all, alpha: 1.0, blend: .Over, from: 0, to: 0 })
+}
+
+// ---- Shapes ----
+
+pub fn Canvas.fill(mut c: Canvas, p: Path, paint: Paint) {
+    if c.stage == Stage.Again || c.now.alpha <= 0.001 || !c.reaches(p, 0.0) { return }
+    let from = c.take.edges.len()
+    c.lines.trace(p, c.now.m)
+    c.cover_lines()
+    c.paint(from, paint)
+}
+
+/// Draw along a path, `width` wide, with round joins.
+pub fn Canvas.stroke(mut c: Canvas, p: Path, width: f32, paint: Paint) { c.stroke_as(p, width, .Round, paint) }
+
+pub fn Canvas.stroke_as(mut c: Canvas, p: Path, width: f32, cap: Cap, paint: Paint) {
+    let pen = width * c.now.m.scale() / 2.0
+    // A square end reaches further than the pen, to its corner.
+    if c.stage == Stage.Again || c.now.alpha <= 0.001 || !c.reaches(p, pen * 1.5) { return }
+    let from = c.take.edges.len()
+    c.lines.trace(p, c.now.m)
+    c.cover_stroke(pen, cap)
+    c.paint(from, paint)
+}
+
+/// Whether any of a shape drawn `pen` wide can be seen: the box around its
+/// points, handles too, against the clip.
+fn Canvas.reaches(c: Canvas, p: Path, pen: f32) -> bool {
+    if p.pts.len() < 2 { return false }
+    let (x0, y0, x1, y1) = (p.pts[0], p.pts[1], p.pts[0], p.pts[1])
+    let i: u64 = 2
+    while i + 1 < p.pts.len() {
+        x0 = less(x0, p.pts[i])
+        x1 = more(x1, p.pts[i])
+        y0 = less(y0, p.pts[i + 1])
+        y1 = more(y1, p.pts[i + 1])
+        i += 2
+    }
+    let m = c.now.m
+    let (mx, my) = m.at((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+    let (w, h) = ((x1 - x0) * 0.5, (y1 - y0) * 0.5)
+    let rx = std.f32.abs(m.a) * w + std.f32.abs(m.c) * h + pen + 1.0
+    let ry = std.f32.abs(m.b) * w + std.f32.abs(m.d) * h + pen + 1.0
+    c.shows(mx - rx, my - ry, mx + rx, my + ry)
+}
+
+/// Whether any of a box can be seen.
+fn Canvas.shows(c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32) -> bool {
+    let k = c.now.clip
+    x1 > k.x0.to_f32() && x0 < k.x1.to_f32() && y1 > k.y0.to_f32() && y0 < k.y1.to_f32()
+}
+
+/// Begin the box of a new op.
+@inline(always)
+fn Canvas.start(mut c: Canvas) { c.x0 = 1.0e9; c.y0 = 1.0e9; c.x1 = -1.0e9; c.y1 = -1.0e9 }
+
+@inline(always)
+fn Canvas.around_box(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32) {
+    c.x0 = less(c.x0, x0)
+    c.y0 = less(c.y0, y0)
+    c.x1 = more(c.x1, x1)
+    c.y1 = more(c.y1, y1)
+}
+
+/// The pixels of that box that can be seen, and begin another.
+fn Canvas.taken(mut c: Canvas) -> Area {
+    let a = Area {
+        x0: std.f32.clamp(c.x0, 0.0, c.w.to_f32()).to_u64(), y0: std.f32.clamp(c.y0, 0.0, c.h.to_f32()).to_u64()
+        x1: std.f32.clamp(c.x1.ceil() + 1.0, 0.0, c.w.to_f32()).to_u64(), y1: std.f32.clamp(c.y1.ceil(), 0.0, c.h.to_f32()).to_u64()
+    }
+    c.start()
+    a.meet(c.now.clip)
+}
+
+/// Add one edge of a shape.
+@inline
+priv fn Canvas.edge(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let k = c.now.clip
+    if y0 == y1 || less(y0, y1) >= k.y1.to_f32() || more(y0, y1) <= k.y0.to_f32() { return }
+    c.around_box(less(x0, x1), less(y0, y1), more(x0, x1), more(y0, y1))
+    c.take.edges.push(Edge { x0, y0, x1, y1 })
+}
+
+/// Keep the edges from `from` on as an op.
+fn Canvas.add(mut c: Canvas, from: u64, what: What) {
+    let area = c.taken()
+    if area.empty() { c.take.cut_edges(from); return }
+    c.take.ops.push(Op { what, area, clip: c.now.clip, alpha: c.now.alpha, blend: c.now.blend, from, to: c.take.edges.len() })
+}
+
+fn Canvas.paint(mut c: Canvas, from: u64, paint: Paint) {
+    let what: What = match paint {
+        .Flat { color } => .Even { v: pack(color, c.now.alpha) }
+        .Linear { x0, y0, x1, y1, a, b } => {
+            let dx = x1 - x0
+            let dy = y1 - y0
+            let l = std.f32.max(dx * dx + dy * dy, 0.000001)
+            .Shaded { g: Slope { a, b, alpha: c.now.alpha, round: false, x: x0, y: y0, gx: dx / l, gy: dy / l }, back: c.now.m.back() }
+        }
+        .Radial { x, y, r, a, b } => .Shaded { g: Slope { a, b, alpha: c.now.alpha, round: true, x, y, gx: 1.0 / std.f32.max(r, 0.000001), gy: 0.0 }, back: c.now.m.back() }
+    }
+    c.add(from, what)
+}
+
+/// Add a face of a solid: four corners, one after the other around it.
+@overflow(wrap)
+fn Canvas.face(mut c: Canvas, at: [(f32, f32); 4], color: Color) {
+    let m = c.now.m
+    let p = at
+    for q in 0..4 { p[q] = m.at(at[q].0, at[q].1) }
+    let x0 = less(less(p[0].0, p[1].0), less(p[2].0, p[3].0))
+    let x1 = more(more(p[0].0, p[1].0), more(p[2].0, p[3].0))
+    let y0 = less(less(p[0].1, p[1].1), less(p[2].1, p[3].1))
+    let y1 = more(more(p[0].1, p[1].1), more(p[2].1, p[3].1))
+    if y0 >= y1 || !c.shows(x0, y0, x1, y1) { return }
+    let v = pack(color, c.now.alpha)
+    // It must bend one way all around, or a row could cross it four times.
+    let (left, right) = (0u64, 0u64)
+    for q in 0u64..4 {
+        let (a, b, d) = (p[q], p[(q + 1) % 4], p[(q + 2) % 4])
+        if (b.0 - a.0) * (d.1 - b.1) - (b.1 - a.1) * (d.0 - b.0) >= 0.0 { right += 1 } else { left += 1 }
+    }
+    c.around_box(x0, y0, x1, y1)
+    c.take.faces.push(Face { at: p, v, plain: v >> 24 == 255 && (left == 0 || right == 0) })
+    c.take.tall.push((more(y0, 0.0).to_u32().to_u16(), less(y1.ceil(), c.h.to_f32()).to_u32().to_u16()))
+}
+
+/// Keep the faces from `from` on as an op.
+fn Canvas.add_faces(mut c: Canvas, from: u64) {
+    let area = c.taken()
+    if area.empty() { c.take.faces.truncate(from); c.take.tall.truncate(from); return }
+    c.take.ops.push(Op { what: .Faces, area, clip: c.now.clip, alpha: 1.0, blend: c.now.blend, from, to: c.take.faces.len() })
+}
+
+test "a shape of four corners is the same row by row and at once" {
+    let c = Canvas.new(120, 90)
+    let d = Canvas.new(120, 90)
+    for i in 0u64..60 {
+        let r = [chance(i * 9), chance(i * 9 + 1), chance(i * 9 + 2), chance(i * 9 + 3), chance(i * 9 + 4), chance(i * 9 + 5)]
+        let (x, y) = (r[0] * 120.0, r[1] * 90.0)
+        // Leaning boxes, some of them flat and some over the edge.
+        let (ax, ay, bx, by) = (r[2] * 60.0 - 30.0, r[3] * 60.0 - 30.0, r[4] * 60.0 - 30.0, r[5] * 60.0 - 30.0)
+        let at = [(x - ax - bx, y - ay - by), (x + ax - bx, y + ay - by), (x + ax + bx, y + ay + by), (x - ax + bx, y - ay + by)]
+        c.clear(gray(0.2))
+        d.clear(gray(0.2))
+        let from = c.take.faces.len()
+        c.face(at, gray(1.0))
+        c.add_faces(from)
+        let p = Path.new()
+        p.move_to(at[0].0, at[0].1)
+        for q in 1u64..4 { p.line_to(at[q].0, at[q].1) }
+        p.close()
+        d.fill(p, flat(gray(1.0)))
+        c.settle()
+        d.settle()
+        for k in 0..c.px.len() { assert ((c.px[k] & 255).to_i32() - (d.px[k] & 255).to_i32()).abs() <= 2 }
+    }
+}
+
+fn Canvas.cover_lines(mut c: Canvas) {
+    let from: u64 = 0
+    for i in 0..c.lines.ends.len() {
+        let end = c.lines.ends[i]
+        let px = c.lines.pts[end * 2 - 2]
+        let py = c.lines.pts[end * 2 - 1]
+        for k in from..end {
+            let x = c.lines.pts[k * 2]
+            let y = c.lines.pts[k * 2 + 1]
+            c.edge(px, py, x, y)
+            px = x
+            py = y
+        }
+        c.end_shape()
+        from = end
+    }
+}
+
+/// What was added so far is a shape of its own.
+@inline
+fn Canvas.end_shape(mut c: Canvas) { if c.stage == Stage.Card { c.take.ends.push(c.take.edges.len().to_u32()) } }
+
+/// A triangle, always wound the same way, so overlapping ones add up.
+priv fn Canvas.tri(mut c: Canvas, ax: f32, ay: f32, bx: f32, by: f32, dx: f32, dy: f32) {
+    if (bx - ax) * (dy - ay) - (by - ay) * (dx - ax) >= 0.0 {
+        c.edge(ax, ay, bx, by)
+        c.edge(bx, by, dx, dy)
+        c.edge(dx, dy, ax, ay)
+    } else {
+        c.edge(ax, ay, dx, dy)
+        c.edge(dx, dy, bx, by)
+        c.edge(bx, by, ax, ay)
+    }
+}
+
+/// A slice of a disc around (x, y), from normal (ax, ay) over `sweep` radians.
+priv fn Canvas.pie(mut c: Canvas, x: f32, y: f32, r: f32, ax: f32, ay: f32, sweep: f32) {
+    let n = std.f32.clamp((std.f32.abs(sweep) * r.sqrt() * 0.75).ceil(), 1.0, 64.0)
+    let s = (sweep / n).sin()
+    let k = (sweep / n).cos()
+    let px = ax
+    let py = ay
+    for _i in 0..n.to_u64() {
+        let qx = px * k - py * s
+        let qy = px * s + py * k
+        c.tri(x, y, x + px * r, y + py * r, x + qx * r, y + qy * r)
+        px = qx
+        py = qy
+    }
+}
+
+/// Cover what a round pen of radius `r` passes over. Where the path hardly
+/// bends, as along a curve, both sides of the stroke just go on; at a corner
+/// a line ends in a straight cut and a slice of a disc fills the gap.
+@overflow(wrap)
+priv fn Canvas.cover_stroke(mut c: Canvas, r: f32, cap: Cap) {
+    let from: u64 = 0
+    let segs = std.mem.replace(mut c.segs, Vec.new<Seg>())
+    for i in 0..c.lines.ends.len() {
+        let end = c.lines.ends[i]
+        let closed = c.lines.closed[i]
+        let n = end - from
+        segs.clear()
+        for k in 0..if closed { n } else { n - 1 } {
+            let a = from + k
+            let b = from + (k + 1) % n
+            let s = Seg { x0: c.lines.pts[a * 2], y0: c.lines.pts[a * 2 + 1], x1: c.lines.pts[b * 2], y1: c.lines.pts[b * 2 + 1], nx: 0.0, ny: 0.0, long: 0.0 }
+            s.long = ((s.x1 - s.x0) * (s.x1 - s.x0) + (s.y1 - s.y0) * (s.y1 - s.y0)).sqrt()
+            if s.long < 0.0001 { continue }
+            s.nx = (s.y0 - s.y1) / s.long * r
+            s.ny = (s.x1 - s.x0) / s.long * r
+            segs.push(s)
+        }
+        let m = segs.len()
+        if m == 0 {
+            if n > 0 && cap is .Round { c.pie(c.lines.pts[from * 2], c.lines.pts[from * 2 + 1], r, 1.0, 0.0, 6.2831855) }
+            c.end_shape()
+            from = end
+            continue
+        }
+        // From the middle of the path to its side, where a line begins.
+        let (first, first_cut) = if closed { segs[m - 1].bend(segs[0], r) } else { ((segs[0].nx, segs[0].ny), true) }
+        let (ax, ay) = first
+        let cut = first_cut
+        for k in 0..m {
+            let s = segs[k]
+            if cut { c.edge(s.x0 + ax, s.y0 + ay, s.x0 - ax, s.y0 - ay) }
+            let (next, next_cut) = if k + 1 < m { s.bend(segs[k + 1], r) } else if closed { (first, first_cut) } else { ((s.nx, s.ny), true) }
+            let (bx, by) = if next_cut { (s.nx, s.ny) } else { next }
+            c.edge(s.x0 - ax, s.y0 - ay, s.x1 - bx, s.y1 - by)
+            c.edge(s.x1 + bx, s.y1 + by, s.x0 + ax, s.y0 + ay)
+            if next_cut { c.edge(s.x1 - bx, s.y1 - by, s.x1 + bx, s.y1 + by) }
+            let more = k + 1 < m || closed
+            let o = segs[(k + 1) % m]
+            if next_cut && more { c.join(s.x1, s.y1, r, s.nx / r, s.ny / r, o.nx / r, o.ny / r) }
+            ax = if next_cut { o.nx } else { next.0 }
+            ay = if next_cut { o.ny } else { next.1 }
+            cut = next_cut
+        }
+        if !closed {
+            let (s, e) = (segs[0], segs[m - 1])
+            if cap is .Round {
+                c.pie(s.x0, s.y0, r, s.nx / r, s.ny / r, 3.1415927)
+                c.pie(e.x1, e.y1, r, -e.nx / r, -e.ny / r, 3.1415927)
+            } else if cap is .Square {
+                c.box_at(s.x0, s.y0, r, -s.ny / r, s.nx / r)
+                c.box_at(e.x1, e.y1, r, e.ny / r, -e.nx / r)
+            }
+        }
+        c.end_shape()
+        from = end
+    }
+    c.segs = move segs
+}
+
+/// One line of a stroke, and from its middle to its side.
+@derive(Copy)
+struct Seg { x0: f32, y0: f32, x1: f32, y1: f32, nx: f32, ny: f32, long: f32 }
+
+/// The way to the side at the bend from `s` to `o`, common to both, and
+/// whether the bend is too sharp for one.
+@inline
+fn Seg.bend(s: Seg, o: Seg, r: f32) -> ((f32, f32), bool) {
+    let dot = (s.nx * o.nx + s.ny * o.ny) / (r * r)
+    // Up to 23 degrees the corner stands out from a round one by 2% of the pen.
+    if dot < 0.92 { return ((o.nx, o.ny), true) }
+    let k = 1.0 / (1.0 + dot)
+    // On the inside the sides of two short lines would cross.
+    let back = std.f32.abs(s.nx * o.ny - s.ny * o.nx) / r * k
+    if back * 2.0 > less(s.long, o.long) { return ((o.nx, o.ny), true) }
+    (((s.nx + o.nx) * k, (s.ny + o.ny) * k), false)
+}
+
+/// Half a square past the end of a line that goes along (dx, dy).
+priv fn Canvas.box_at(mut c: Canvas, x: f32, y: f32, r: f32, dx: f32, dy: f32) {
+    let nx = -dy * r
+    let ny = dx * r
+    let ex = dx * r
+    let ey = dy * r
+    c.tri(x + nx, y + ny, x - nx, y - ny, x - nx + ex, y - ny + ey)
+    c.tri(x + nx, y + ny, x - nx + ex, y - ny + ey, x + nx + ex, y + ny + ey)
+}
+
+/// Fill the gap on the outer side of a corner between two normals.
+priv fn Canvas.join(mut c: Canvas, x: f32, y: f32, r: f32, ax: f32, ay: f32, bx: f32, by: f32) {
+    let cross = ax * by - ay * bx
+    let dot = ax * bx + ay * by
+    if std.f32.abs(cross) < 0.0005 && dot > 0.0 { return }
+    let angle = cross.atan2(dot)
+    if angle > 0.0 { c.pie(x, y, r, -ax, -ay, angle) } else { c.pie(x, y, r, ax, ay, angle) }
+}
+
+// ---- Layers ----
+
+/// How a finished layer goes on the one below.
+@derive(Copy)
+pub struct Finish {
+    alpha: f32 = 1.0
+    blend: Blend = Blend.Over
+    /// How far it blurs, in the canvas's own pixels.
+    blur: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    /// Paint all of it in one colour, as a shadow is.
+    tint: Option<Color> = .None
+}
+
+/// Draw on a clear layer until `pop`.
+pub fn Canvas.push(mut c: Canvas) {
+    c.under.push(Layer { now: c.now, depth: c.saved.len(), at: c.take.mark() })
+    c.now.alpha = 1.0
+    c.now.blend = .Over
+    if c.stage == Stage.Again { return }
+    c.take.ops.push(Op { what: .Push { end: 0 }, area: Area.none(), clip: c.now.clip, alpha: 1.0, blend: .Over, from: 0, to: 0 })
+}
+
+/// Lay the layer on what was there before `push`.
+pub fn Canvas.pop(mut c: Canvas, f: Finish) {
+    let .Ok(l) = try c.under.pop() else { return }
+    c.now = l.now
+    c.saved.truncate(l.depth)
+    if c.stage == Stage.Again { return }
+    let (now, first) = (l.now, l.at.ops + 1)
+    let area = Area.none()
+    for i in first..c.take.ops.len() { if !c.take.ops[i].area.empty() { area = area.join(c.take.ops[i].area) } }
+    let alpha = f.alpha * now.alpha
+    if area.empty() || alpha <= 0.001 { c.take.cut(l.at); return }
+    let by = (now.m.a * f.dx + now.m.c * f.dy, now.m.b * f.dx + now.m.d * f.dy)
+    let blur = f.blur * now.m.scale()
+    if blur > 0.3 {
+        // A shadow is one colour and as solid as the layer; with no colour of
+        // its own a layer is made less solid when it is laid down.
+        let tint: Option<u32> = if f.tint is .Some(t) { .Some(pack(t, alpha)) } else { .None }
+        let s = std.mem.replace(mut c.aside, .None) ?? Strip.new(c.w)
+        let (soft, reach) = s.soften(c.take, first, area, c.h, blur, by, tint)
+        c.aside = .Some(move s)
+        c.take.cut(l.at)
+        let seen = reach.meet(now.clip)
+        if seen.empty() { return }
+        let n = c.take.softs.len()
+        c.take.softs.push(move soft)
+        c.take.ops.push(Op { what: .Blurred { n }, area: seen, clip: now.clip, alpha, blend: f.blend, from: 0, to: 0 })
+        return
+    }
+    let (dx, dy) = ((by.0 + 0.5).floor().to_i64(), (by.1 + 0.5).floor().to_i64())
+    c.take.shift(first, dx, dy)
+    let seen = area.moved(dx, dy).meet(now.clip)
+    if seen.empty() { c.take.cut(l.at); return }
+    let tint: Option<u32> = if f.tint is .Some(t) { .Some(pack(t, 1.0)) } else { .None }
+    c.take.ops[l.at.ops].area = seen
+    c.take.ops[l.at.ops].what = .Push { end: c.take.ops.len() }
+    c.take.ops.push(Op { what: .Pop { tint }, area: seen, clip: now.clip, alpha, blend: f.blend, from: 0, to: 0 })
+}
+
+/// A soft shadow of a shape.
+pub fn Canvas.shadow(mut c: Canvas, p: Path, dx: f32, dy: f32, blur: f32, color: Color) {
+    c.push()
+    c.fill(p, flat(gray(1.0)))
+    c.pop(Finish { blur, dx, dy, alpha: color.a, tint: .Some(Color { a: 1.0, ..color }) })
+}
+
+/// The light on a canvas, in whole white pixels.
+fn light(mut c: Canvas) -> f32 {
+    c.settle()
+    let sum: u64 = 0
+    for p in c.px { sum += (p & 255).to_u64() }
+    sum.to_f32() / 255.0
+}
+
+test "a shape covers its area" {
+    let c = Canvas.new(100, 80)
+    c.clear(gray(0.0))
+    c.fill(rect(10.5, 20.0, 30.0, 10.25), flat(gray(1.0)))
+    assert std.f32.abs(light(mut c) - 307.5) < 1.0
+    // Edges halfway into a pixel give it half the light.
+    assert c.px[22 * 100 + 10] & 255 >= 126 && c.px[22 * 100 + 10] & 255 <= 129 && c.px[22 * 100 + 11] == 0xFFFFFFFF
+    c.clear(gray(0.0))
+    c.fill(circle(50.0, 40.0, 25.0), flat(gray(1.0)))
+    // Curves are drawn as lines less than a tenth of a pixel inside them, and
+    // the way round is 157 pixels.
+    assert light(mut c) > 1963.5 - 15.7 && light(mut c) < 1964.5
+    c.clear(gray(0.0))
+    c.stroke_as(line(10.0, 10.0, 70.0, 55.0), 4.0, .Flat, flat(gray(1.0)))
+    assert std.f32.abs(light(mut c) - 300.0) < 3.0
+}
+
+test "nothing is drawn outside the clip or the canvas" {
+    let c = Canvas.new(64, 48)
+    c.clear(gray(0.0))
+    c.save()
+    c.clip(8.0, 8.0, 16.0, 16.0)
+    c.around(16.0, 16.0, 3.0, 0.7)
+    c.fill(rect(-900.0, -900.0, 2000.0, 2000.0), flat(gray(1.0)))
+    c.restore()
+    assert light(mut c) == 256.0
+    c.fill(circle(-500.0, 3000.0, 100.0), flat(gray(1.0)))
+    assert light(mut c) == 256.0
+}
+
+test "a gradient goes from one colour to the other without a band" {
+    let c = Canvas.new(256, 8)
+    c.clear(gray(0.0))
+    c.fill(rect(0.0, 0.0, 256.0, 8.0), linear(0.0, 0.0, 256.0, 0.0, gray(0.0), gray(0.5)))
+    c.settle()
+    assert c.px[0] & 255 <= 1 && c.px[255] & 255 >= 126 && c.px[255] & 255 <= 128
+    // Eight rows round up in turn, so the mean of a column is nearly exact.
+    for x in 0u64..256 {
+        let sum: u32 = 0
+        for y in 0u64..8 { sum += c.px[y * 256 + x] & 255 }
+        assert std.f32.abs(sum.to_f32() / 8.0 - (x.to_f32() + 0.5) / 256.0 * 127.5) < 0.6
+    }
+}
+
+test "a card is told where each shape ends, also after one that cannot be seen" {
+    let c = Canvas.for_card(64, 48)
+    c.stage = .Card
+    let round = Path.new()
+    round.add_ellipse(20.0, 20.0, 12.0, 12.0)
+    let away = Path.new()
+    away.add_ellipse(20.0, -400.0, 12.0, 12.0)
+    let across = Path.new()
+    // Too near to be passed over, too far to be seen.
+    across.add_round_rect(64.5, 8.0, 20.0, 24.0, 2.0)
+    c.fill(round, flat(gray(1.0)))
+    c.fill(across, flat(gray(1.0)))
+    c.fill(away, flat(gray(1.0)))
+    c.fill(round, flat(gray(1.0)))
+    assert c.take.ops.len() == 2
+    let from: u64 = 0
+    for end in c.take.ends {
+        // As much goes up in a shape as goes down.
+        let sum: f32 = 0.0
+        for e in c.take.edges[from..end.to_u64()] { sum += e.y1 - e.y0 }
+        assert sum.abs() < 0.01 && end.to_u64() > from
+        from = end.to_u64()
+    }
+    assert from == c.take.edges.len()
+}

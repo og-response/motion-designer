@@ -1,0 +1,56 @@
+/// A film is a value that can draw any moment of itself, and one frame of it:
+/// drawn, blurred by its motion, and finished.
+namespace ovid
+
+/// What a film is on the outside.
+@derive(Copy)
+pub struct Spec {
+    w: u64 = 1920
+    h: u64 = 1080
+    fps: u64 = 60
+    /// Seconds.
+    length: f32
+    /// How coarse the picture is, 0 to 51: 18 looks like the original, 24 is
+    /// half the size, 30 is for drafts.
+    quality: i32 = 19
+    /// The most moments drawn for a frame and mixed: 1 is sharp, 9 or more give
+    /// the blur of a real shutter to what moves. Of 3, 5, 9, 17 and so on the
+    /// fewest are drawn that look like more.
+    moments: u64 = 1
+    /// The part of a frame's time the shutter is open.
+    shutter: f32 = 0.5
+}
+
+/// `draw` sees only the film and the time, so any frame can be drawn first.
+pub trait Film {
+    fn spec(f: Self) -> Spec
+    fn draw(f: Self, mut c: Canvas, t: f32) -> ()
+    /// The finish of the frame at `t`: glow, grain, a flash. None if the film
+    /// says nothing.
+    fn look(f: Self, t: f32) -> Look { Look {} }
+}
+
+pub fn Spec.frames(s: Spec) -> u64 { std.num.max((s.length * s.fps.to_f32() + 0.5).to_u64(), 1) }
+
+/// Frames in a group. A keyframe twice a second in a short film, so there are
+/// enough groups for all cores; once a second in a longer one. It depends on
+/// the film alone, so the file is the same on every machine.
+fn Spec.group(s: Spec) -> u64 {
+    if s.length < 20.0 { std.num.max(s.fps / 2, 1) } else { s.fps }
+}
+
+/// Draw one frame, with its blur and its finish, onto a black ground. `b` is
+/// room to work in.
+pub fn frame<F: Film>(f: F, s: Spec, n: u64, mut c: Canvas, mut b: Blur) {
+    expose(f, s, n.to_f64() / s.fps.to_f64(), mut c, mut b)
+    Film.look(f, s.time(n)).lay(mut c, n, mut b.room)
+    c.settle()
+}
+
+/// The same, as the picture a video is made of: 4:2:0, BT.709, studio range.
+pub fn shoot<F: Film>(f: F, s: Spec, n: u64, mut c: Canvas, mut b: Blur, mut p: ovid.h264.Picture) {
+    expose(f, s, n.to_f64() / s.fps.to_f64(), mut c, mut b)
+    Film.look(f, s.time(n)).develop(mut c, n, mut b.room, mut p)
+}
+
+fn Spec.time(s: Spec, n: u64) -> f32 { (n.to_f64() / s.fps.to_f64()).to_f32() }

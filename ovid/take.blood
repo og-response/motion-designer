@@ -1,0 +1,213 @@
+/// A moment of a film as shapes in the canvas's own pixels. The film is asked
+/// once for each moment; its picture is then made a strip at a time, and only
+/// where it is wanted.
+namespace ovid
+
+/// The part of the canvas something can change.
+@derive(Copy, Eq, Show)
+struct Area { x0: u64, y0: u64, x1: u64, y1: u64 }
+
+@inline(always)
+fn Area.none() -> Area { Area { x0: std.u64.MAX, y0: std.u64.MAX, x1: 0, y1: 0 } }
+
+@inline(always)
+fn Area.join(a: Area, b: Area) -> Area {
+    Area { x0: std.num.min(a.x0, b.x0), y0: std.num.min(a.y0, b.y0), x1: std.num.max(a.x1, b.x1), y1: std.num.max(a.y1, b.y1) }
+}
+
+/// What two have in common.
+@inline(always)
+fn Area.meet(a: Area, b: Area) -> Area {
+    Area { x0: std.num.max(a.x0, b.x0), y0: std.num.max(a.y0, b.y0), x1: std.num.min(a.x1, b.x1), y1: std.num.min(a.y1, b.y1) }
+}
+
+@inline(always)
+fn Area.empty(a: Area) -> bool { a.x1 <= a.x0 || a.y1 <= a.y0 }
+
+/// Moved by whole pixels; what leaves the canvas at 0 is cut off.
+fn Area.moved(a: Area, dx: i64, dy: i64) -> Area {
+    Area { x0: moved(a.x0, dx), y0: moved(a.y0, dy), x1: moved(a.x1, dx), y1: moved(a.y1, dy) }
+}
+
+fn moved(v: u64, by: i64) -> u64 { std.num.max(v.to_i64() + by, 0).to_u64() }
+
+/// One straight side of a shape.
+@derive(Copy)
+struct Edge { x0: f32, y0: f32, x1: f32, y1: f32 }
+
+/// A shape of four corners, one after the other around it, in one colour.
+@derive(Copy)
+struct Face {
+    at: [(f32, f32); 4]
+    v: u32
+    /// Solid, and bent one way all around: most of its rows are one step.
+    plain: bool
+}
+
+/// Where the pixels of an image come from.
+@derive(Copy)
+struct Placed {
+    /// From the canvas to the coordinates the image's box is in.
+    back: Matrix
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    /// Which of its sizes to read, and how much of the next one, of 256.
+    level: u64
+    deeper: u32
+}
+
+@derive(Copy)
+enum What {
+    /// All of the canvas, or of the layer, in one pixel value.
+    Clear { v: u32 }
+    Even { v: u32 }
+    Shaded { g: Slope, back: Matrix }
+    Faces
+    /// An image. Its pixels stay with the film, which is asked for them again.
+    Picture { p: Placed }
+    /// An image already read: rows `wide` long from this place in `Take.px` on,
+    /// the first pixel of which belongs at (x, y).
+    Read { at: u64, wide: u64, x: i64, y: i64 }
+    /// A layer, up to the op that lays it down.
+    Push { end: u64 }
+    Pop { tint: Option<u32> }
+    /// A layer that is blurred: number `n` of `Take.softs`.
+    Blurred { n: u64 }
+    /// An image a card keeps: number `n` of `Take.shown`.
+    Shown { n: u64 }
+}
+
+@derive(Copy)
+struct Op {
+    what: What
+    /// The pixels it can change.
+    area: Area
+    clip: Area
+    alpha: f32
+    blend: Blend
+    /// Its edges, or its faces.
+    from: u64
+    to: u64
+}
+
+/// An image by its name, and the two of its sizes to read: where each begins,
+/// its width and its height.
+@derive(Copy)
+struct Shown { at: Placed, id: u64, near: (u64, u64, u64), next: (u64, u64, u64) }
+
+struct Take {
+    ops: Vec<Op>
+    edges: Vec<Edge>
+    /// For a card: how many edges there were after each closed line.
+    ends: Vec<u32>
+    faces: Vec<Face>
+    /// The first row of each face, and one past its last.
+    tall: Vec<(u16, u16)>
+    softs: Vec<Soft>
+    shown: Vec<Shown>
+    px: Vec<u32>
+    /// How many images the film must be asked for again, and how many before
+    /// them it shows and then clears away.
+    asks: u64
+    gone: u64
+}
+
+fn Take.new() -> Take {
+    Take { ops: Vec.new<Op>(), edges: Vec.new<Edge>(), ends: Vec.new<u32>(), faces: Vec.new<Face>(), tall: Vec.new<(u16, u16)>(), softs: Vec.new<Soft>(), shown: Vec.new<Shown>(), px: Vec.new<u32>(), asks: 0, gone: 0 }
+}
+
+fn Take.clear(mut t: Take) {
+    t.ops.clear()
+    t.edges.clear()
+    t.ends.clear()
+    t.faces.clear()
+    t.tall.clear()
+    t.softs.clear()
+    t.shown.clear()
+    t.px.clear()
+    t.asks = 0
+    t.gone = 0
+}
+
+/// How far each list of a take goes.
+@derive(Copy)
+struct Mark { ops: u64, edges: u64, faces: u64, softs: u64, px: u64 }
+
+fn Take.mark(t: Take) -> Mark { Mark { ops: t.ops.len(), edges: t.edges.len(), faces: t.faces.len(), softs: t.softs.len(), px: t.px.len() } }
+
+/// Forget the edges from the `n`th on, and the ends of their shapes.
+fn Take.cut_edges(mut t: Take, n: u64) {
+    t.edges.truncate(n)
+    while !t.ends.is_empty() && t.ends[t.ends.len() - 1].to_u64() > n { let _ = t.ends.pop() ?? 0 }
+}
+
+/// Forget all that came after `m`.
+fn Take.cut(mut t: Take, m: Mark) {
+    t.ops.truncate(m.ops)
+    t.cut_edges(m.edges)
+    t.faces.truncate(m.faces)
+    t.tall.truncate(m.faces)
+    t.softs.truncate(m.softs)
+    t.px.truncate(m.px)
+}
+
+/// Whether an image the film must be asked for lies in the rows.
+fn Take.asks_in(t: Take, y0: u64, y1: u64) -> bool {
+    if t.asks == 0 { return false }
+    for o in t.ops { if o.what is .Picture { .. } && o.area.y0 < y1 && o.area.y1 > y0 { return true } }
+    false
+}
+
+/// Where op `i` draws, if there is one.
+fn Take.area_of(t: Take, i: u64) -> Option<Area> { if i < t.ops.len() { .Some(t.ops[i].area) } else { .None } }
+
+/// As far before `a` as `b` is after it, but not below zero.
+fn back(a: u64, b: u64) -> u64 { if 2 * a > b { 2 * a - b } else { 0 } }
+
+/// Where what is in `m` now was before if it is in `z` next, as far as that is
+/// on the canvas; `m` itself if it is not.
+fn Area.mirrored(m: Area, z: Area) -> Area {
+    let a = Area { x0: back(m.x0, z.x0), y0: back(m.y0, z.y0), x1: back(m.x1, z.x1), y1: back(m.y1, z.y1) }
+    if a.empty() { m } else { a }
+}
+
+/// Move all ops from `from` on by whole pixels.
+fn Take.shift(mut t: Take, from: u64, dx: i64, dy: i64) {
+    if dx == 0 && dy == 0 { return }
+    let (fx, fy) = (dx.to_f32(), dy.to_f32())
+    for i in from..t.ops.len() {
+        let o = t.ops[i]
+        t.ops[i].area = o.area.moved(dx, dy)
+        t.ops[i].clip = o.clip.moved(dx, dy)
+        match o.what {
+            .Even { .. } => t.shift_edges(o.from, o.to, fx, fy)
+            .Shaded { g, back } => {
+                t.shift_edges(o.from, o.to, fx, fy)
+                t.ops[i].what = .Shaded { g, back: back.then(Matrix { e: -fx, f: -fy, ..Matrix.none() }) }
+            }
+            .Faces => {
+                for k in o.from..o.to {
+                    for q in 0..4 { let p = t.faces[k].at[q]; t.faces[k].at[q] = (p.0 + fx, p.1 + fy) }
+                    let (a, b) = t.tall[k]
+                    t.tall[k] = (moved(a.to_u64(), dy).to_u16(), moved(b.to_u64(), dy).to_u16())
+                }
+            }
+            .Read { at, wide, x, y } => {
+                t.shift_edges(o.from, o.to, fx, fy)
+                t.ops[i].what = .Read { at, wide, x: x + dx, y: y + dy }
+            }
+            .Blurred { n } => {
+                t.softs[n].x += dx
+                t.softs[n].y += dy
+            }
+            // The rest is placed by its area, or has no place.
+            _ => {}
+        }
+    }
+}
+
+fn Take.shift_edges(mut t: Take, from: u64, to: u64, dx: f32, dy: f32) {
+    for k in from..to { let e = t.edges[k]; t.edges[k] = Edge { x0: e.x0 + dx, y0: e.y0 + dy, x1: e.x1 + dx, y1: e.y1 + dy } }
+}

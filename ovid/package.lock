@@ -1,0 +1,11 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "ovel"
+      url: "https://github.com/og-response/Ovel"
+      version: "0.1.0"
+      commit: "8ffcc88210aff827af5a5da702a356d1ecab6e6a"
+      hash: "blake3:489ddf25420068183c3b4ba1b28757c6af3d1034adf7543a771b273b06707ec2"
+    }
+  ]
+}

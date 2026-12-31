@@ -1,0 +1,352 @@
+/// The beat of a track, found by listening to it: its tempo, where its bars
+/// begin, and the moment and strength of every stroke, low and high. A film
+/// that takes its times from here moves with the music.
+namespace ovid
+
+/// One stroke: when, and how hard next to the track's hardest, 0 to 1.
+@derive(Copy, Show)
+pub struct Hit { at: f32, hard: f32 }
+
+pub struct Beats {
+    /// Beats a minute.
+    bpm: f32
+    /// When the first whole bar of four beats begins.
+    first: f32
+    /// Kicks and basses.
+    low: Vec<Hit>
+    /// Claps, hats and bells.
+    high: Vec<Hit>
+}
+
+/// The moment of beat `n`, counted from 0 at the first bar.
+pub fn Beats.when(b: Beats, n: f32) -> f32 { b.first + n * 60.0 / b.bpm }
+
+/// The beat at `t`: 4.5 is half a beat into the second bar.
+pub fn Beats.count(b: Beats, t: f32) -> f32 { (t - b.first) * b.bpm / 60.0 }
+
+/// The beat at `t`, for a picture that changes at once on the beats in `cuts`,
+/// the first of them first, in a film of `fps` frames a second. A tempo seldom
+/// puts a beat right between two frames, and a frame with a cut inside would be
+/// a mix of both shots: here the cut moves to the nearest frame.
+pub fn Beats.cut(b: Beats, t: f32, fps: f32, cuts: [f32]) -> f32 {
+    let n = b.count(t)
+    let mid = b.count(((t * fps + 0.01).floor() + 0.5) / fps)
+    for at in cuts {
+        if mid >= at && n < at { return at }
+        if mid < at && n >= at { return at - 0.0001 }
+    }
+    n
+}
+
+/// 1 on every beat, whether something is struck there or not, and falling
+/// until the next: gone after about `long` seconds.
+pub fn Beats.pulse(b: Beats, t: f32, long: f32) -> f32 {
+    let n = b.count(t)
+    (-(n - n.floor()) * 60.0 / b.bpm * 4.0 / long).exp()
+}
+
+/// How much of the last low stroke is left at `t`: its strength as it lands,
+/// gone after about `long` seconds.
+pub fn Beats.kick(b: Beats, t: f32, long: f32) -> f32 { left_of(b.low, t, long) }
+
+/// The same for the high strokes.
+pub fn Beats.clap(b: Beats, t: f32, long: f32) -> f32 { left_of(b.high, t, long) }
+
+fn left_of(hits: [Hit], t: f32, long: f32) -> f32 {
+    let from: u64 = 0
+    let to = hits.len()
+    while from < to {
+        let mid = (from + to) / 2
+        if hits[mid].at <= t { from = mid + 1 } else { to = mid }
+    }
+    if from == 0 { return 0.0 }
+    let h = hits[from - 1]
+    h.hard * (-(t - h.at) * 4.0 / long).exp()
+}
+
+/// The strokes from `from` on, `long` seconds of them, with times from 0: for
+/// a film that plays a part of the track.
+pub fn Beats.part(b: Beats, from: f32, long: f32) -> Beats {
+    let bar = 240.0 / b.bpm
+    let first = b.first - from
+    while first < -0.001 { first = first + bar }
+    Beats { bpm: b.bpm, first, low: within(b.low, from, long), high: within(b.high, from, long) }
+}
+
+fn within(hits: [Hit], from: f32, long: f32) -> Vec<Hit> {
+    let out = Vec.new<Hit>()
+    for h in hits { if h.at >= from - 0.01 && h.at < from + long { out.push(Hit { at: std.f32.max(h.at - from, 0.0), hard: h.hard }) } }
+    out
+}
+
+/// Samples between two looks at the loudness.
+const LOOK: u64 = 256
+
+/// Listen to the whole track.
+pub fn Mix.beats(m: Mix) -> Beats {
+    let look = LOOK.to_f32() / m.rate.to_f32()
+    let (l, h) = m.loudness()
+    // A bass swings slower than one look, so its loudness is over several.
+    let low = rise(calm(l, 4))
+    let high = rise(h)
+    // Off-beat hats can be louder than the drum: the beat is where the lows are.
+    let both = Vec.new<f32>()
+    for i in 0..low.len() { both.push(low[i] + high[i] * 0.2) }
+    // The tempo and the place of the beat for which strokes fall on beats
+    // most, first roughly and then closely.
+    let bpm: f32 = 120.0
+    let place: f32 = 0.0
+    let best: f32 = -1.0
+    for k in 0u64..181 {
+        let tempo = 90.0 + k.to_f32() * 0.5
+        let gap = 60.0 / tempo / look
+        for p in 0..gap.to_u64() {
+            let s = on_grid(both, p.to_f32(), gap)
+            if s > best { best = s; bpm = tempo; place = p.to_f32() }
+        }
+    }
+    let tops = strokes(high, look)
+    let hits = strokes(low, look)
+    // A drum's click comes before its body and says better when it was hit.
+    let next: u64 = 0
+    for i in 0..hits.len() {
+        while next < tops.len() && tops[next].at < hits[i].at - 0.045 { next += 1 }
+        if next < tops.len() && tops[next].at < hits[i].at + 0.012 { hits[i].at = tops[next].at }
+    }
+    // Then closely, by the strokes themselves. Music made on a computer keeps
+    // a whole tempo: if one fits about as well as the best, it is.
+    let about = bpm
+    let near = place * look
+    let first = near
+    best = -1.0
+    for k in 0u64..101 {
+        let tempo = about - 1.0 + k.to_f32() * 0.02
+        for p in 0u64..81 {
+            let from = near - 0.12 + p.to_f32() * 0.002
+            let s = fits(hits, tops, from, 60.0 / tempo)
+            if s > best { best = s; bpm = tempo; first = from }
+        }
+    }
+    let whole = bpm.round()
+    let sure = best * 0.95
+    for p in 0u64..81 {
+        let from = near - 0.12 + p.to_f32() * 0.002
+        let s = fits(hits, tops, from, 60.0 / whole)
+        if s > sure { sure = s; bpm = whole; first = from }
+    }
+    let beat = 60.0 / bpm
+    if first < -0.02 { first = first + beat }
+    // Bars begin on the beat of four where the music changes most: new parts
+    // come in on it. Between equals, the one that is struck hardest.
+    let wide = (beat / look).to_u64()
+    let bar: u64 = 0
+    best = -1.0
+    for k in 0u64..4 {
+        let sum: f32 = 0.0
+        let at = first + k.to_f32() * beat
+        while at / look < low.len().to_f32() - 2.0 {
+            let i = std.f32.max(at / look, 0.0).to_u64()
+            if i >= wide && i + wide < l.len() {
+                let was = typical(l[i - wide..i])
+                let now = typical(l[i..i + wide])
+                sum = sum + std.f32.abs(now - was) / (now + was + 0.0001) * 4.0 + low[i + 2] * 0.2
+            }
+            at = at + beat * 4.0
+        }
+        if sum > best { best = sum; bar = k }
+    }
+    Beats { bpm, first: first + bar.to_f32() * beat, low: hits, high: tops }
+}
+
+fn typical(x: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for v in x { sum = sum + v }
+    sum / x.len().to_f32()
+}
+
+/// How well strokes fall on a beat of `beat` seconds that begins at `from`: low
+/// ones on beats, high ones on beats and halves.
+fn fits(low: [Hit], high: [Hit], from: f32, beat: f32) -> f32 {
+    let sum: f32 = 0.0
+    for h in low { sum = sum + h.hard * close(h.at - from, beat) }
+    for h in high { sum = sum + h.hard * 0.5 * close(h.at - from, beat / 2.0) }
+    sum
+}
+
+/// 1 on a line of a grid, 0 from 30 ms off.
+fn close(t: f32, gap: f32) -> f32 {
+    let n = t / gap
+    std.f32.max(1.0 - std.f32.abs(n - (n + 0.5).floor()) * gap / 0.03, 0.0)
+}
+
+/// The mean of `x` at every `gap` from `from`.
+fn on_grid(x: [f32], from: f32, gap: f32) -> f32 {
+    let sum: f32 = 0.0
+    let n: f32 = 0.0
+    let at = from
+    let end = x.len().to_f32() - 2.0
+    while at < end {
+        let i = at.to_u64()
+        let part = at - i.to_f32()
+        sum = sum + x[i] * (1.0 - part) + x[i + 1] * part
+        n = n + 1.0
+        at = at + gap
+    }
+    if n == 0.0 { 0.0 } else { sum / n }
+}
+
+/// How loud the lows and the highs are at each look.
+fn Mix.loudness(m: Mix) -> (Vec<f32>, Vec<f32>) {
+    let rate = m.rate.to_f32()
+    let kl = 1.0 - (-6.2831855 * 110.0 / rate).exp()
+    let kh = 1.0 - (-6.2831855 * 2500.0 / rate).exp()
+    let (l1, l2, h1, h2) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    let low = Vec.new<f32>()
+    let high = Vec.new<f32>()
+    for i in 0..m.left.len() / LOOK {
+        let (a, b) = (0.0f32, 0.0f32)
+        for j in i * LOOK..(i + 1) * LOOK {
+            let v = (m.left[j] + m.right[j]) * 0.5
+            l1 = l1 + (v - l1) * kl
+            l2 = l2 + (l1 - l2) * kl
+            h1 = h1 + (v - h1) * kh
+            let u = v - h1
+            h2 = h2 + (u - h2) * kh
+            a = a + l2 * l2
+            b = b + (u - h2) * (u - h2)
+        }
+        low.push((a / LOOK.to_f32()).sqrt())
+        high.push((b / LOOK.to_f32()).sqrt())
+    }
+    (low, high)
+}
+
+/// The mean of each look and the `n` - 1 before it.
+fn calm(x: [f32], n: u64) -> Vec<f32> {
+    let out = Vec.new<f32>()
+    for i in 0..x.len() { out.push(typical(x[std.num.max(i + 1, n) - n..i + 1])) }
+    out
+}
+
+/// How far each look is above the quietest of the ten before it, as a part of
+/// the loudest within two seconds: quiet passages have strokes too.
+fn rise(loud: [f32]) -> Vec<f32> {
+    let n = loud.len()
+    let all: f32 = 0.000001
+    for v in loud { all = std.f32.max(all, v) }
+    // The loudest of each half second, for a quick look around.
+    let block: u64 = 86
+    let tops = Vec.new<f32>()
+    for k in 0..n / block + 1 {
+        let top: f32 = 0.0
+        for i in k * block..std.num.min((k + 1) * block, n) { top = std.f32.max(top, loud[i]) }
+        tops.push(top)
+    }
+    let out = Vec.new<f32>()
+    for i in 0..n {
+        let low = loud[i]
+        for k in 1..11 { if i >= k { low = std.f32.min(low, loud[i - k]) } }
+        let top = all * 0.03
+        let b = i / block
+        for k in std.num.max(b, 2) - 2..std.num.min(b + 3, tops.len()) { top = std.f32.max(top, tops[k]) }
+        out.push((loud[i] - low) / top)
+    }
+    out
+}
+
+/// The peaks of a rise. A stroke is where its rise begins, not where it is
+/// highest.
+fn strokes(x: [f32], look: f32) -> Vec<Hit> {
+    let out = Vec.new<Hit>()
+    let reach = (0.11 / look).to_u64()
+    for i in 0..x.len() {
+        let v = x[i]
+        if v < 0.3 { continue }
+        let peak = true
+        for j in std.num.max(i, reach) - reach..std.num.min(i + reach + 1, x.len()) { if x[j] > v || x[j] == v && j < i { peak = false; break } }
+        if !peak { continue }
+        let begin = i
+        while begin > 0 && begin + 10 > i && x[begin - 1] > v * 0.2 { begin -= 1 }
+        out.push(Hit { at: begin.to_f32() * look, hard: std.f32.min(v, 1.0) })
+    }
+    out
+}
+
+/// The bars on which the music opens up, the strongest first: how much more
+/// there is in the two bars after than in the two before, 0 to 1. `at` is the
+/// beat the bar begins on.
+pub fn Mix.drops(m: Mix, b: Beats) -> Vec<Hit> {
+    let look = LOOK.to_f32() / m.rate.to_f32()
+    let (low, high) = m.loudness()
+    let bar = 240.0 / b.bpm
+    // How loud each bar is, the lows and the highs next to their own loudest.
+    let bars = Vec.new<(f32, f32)>()
+    let (tl, th) = (0.000001f32, 0.000001f32)
+    let at = b.first
+    while (at + bar) / look <= low.len().to_f32() {
+        let from = std.f32.max(at / look, 0.0).to_u64()
+        let to = ((at + bar) / look).to_u64()
+        let l = typical(low[from..to])
+        let h = typical(high[from..to])
+        tl = std.f32.max(tl, l)
+        th = std.f32.max(th, h)
+        bars.push((l, h))
+        at = at + bar
+    }
+    let full = Vec.new<f32>()
+    for (l, h) in bars { full.push(0.65 * l / tl + 0.35 * h / th) }
+    let out = Vec.new<Hit>()
+    for k in 1..full.len() {
+        let before = typical(full[std.num.max(k, 2) - 2..k])
+        let after = typical(full[k..std.num.min(k + 2, full.len())])
+        // Of two equal steps up, the one to the louder part.
+        let hard = (after - before) * (0.5 + 0.5 * after)
+        if hard > 0.02 { out.push(Hit { at: k.to_f32() * 4.0, hard }) }
+    }
+    std.slice.sort_by(mut out, { p, q => if p.hard > q.hard { std.Ordering.Less } else if p.hard < q.hard { std.Ordering.Greater } else { std.Ordering.Equal } })
+    out
+}
+
+test "no frame has a cut inside it" {
+    // Beat 8 falls at 248.3 frames, beat 12 at 372.4 and beat 23 at 713.8.
+    let b = Beats { bpm: 116.0, first: 0.0, low: Vec.new(), high: Vec.new() }
+    let cuts: [f32; 3] = [8.0, 12.0, 23.0]
+    let begins: [u64; 3] = [248, 372, 714]
+    for i in 0u64..3 {
+        for m in 0u64..12 {
+            let part = m.to_f32() / 24.0
+            assert b.cut((begins[i].to_f32() - 1.0 + part) / 60.0, 60.0, cuts) < cuts[i]
+            assert b.cut((begins[i].to_f32() + part) / 60.0, 60.0, cuts) >= cuts[i]
+        }
+    }
+}
+
+test "the beat of a drum track is found" {
+    let m = Mix.new(12.0)
+    for n in 0u64..28 {
+        let at = 0.33 + n.to_f32() * 60.0 / 142.0
+        m.add(at, 0.3, if n % 4 == 1 { 1.0 } else { 0.6f32 }, 0.0, { t => drum(t, 180.0, 50.0, 0.25) })
+        if n % 2 == 0 { m.add(at, 0.1, 0.4, 0.0, { t => hiss(t) * fall(t, 0.08) }) }
+        m.add(at + 0.2113, 0.05, 0.1, 0.0, { t => hiss(t) * fall(t, 0.04) })
+    }
+    let b = m.beats()
+    assert std.f32.abs(b.bpm - 142.0) < 0.15
+    // The loud strokes, the second and every fourth after it, begin the bars.
+    let off = (b.first - 0.33) * 142.0 / 60.0 - 1.0
+    assert std.f32.abs(off - (off / 4.0).round() * 4.0) < 0.03
+    assert b.low.len() == 28
+    for n in 0u64..28 { assert std.f32.abs(b.low[n].at - (0.33 + n.to_f32() * 60.0 / 142.0)) < 0.012 }
+    assert b.kick(0.32, 0.2) == 0.0 && b.kick(0.345, 0.2) > 0.3 && b.kick(0.7, 0.2) < 0.01
+}
+
+test "the drop is where the drums come in" {
+    // Eight bars at 120: a soft tick, then from the sixth the drums.
+    let m = Mix.new(16.0)
+    for n in 0u64..32 {
+        let at = n.to_f32() * 0.5
+        m.add(at, 0.1, if n % 4 == 0 { 0.5 } else { 0.3f32 }, 0.0, { t => hiss(t) * fall(t, 0.05) })
+        if n >= 20 { m.add(at, 0.3, 1.0, 0.0, { t => drum(t, 180.0, 50.0, 0.25) }) }
+    }
+    let d = m.drops(Beats { bpm: 120.0, first: 0.0, low: Vec.new(), high: Vec.new() })
+    assert d[0].at == 20.0
+}

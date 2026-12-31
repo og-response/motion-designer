@@ -1,0 +1,89 @@
+/// Motion as functions of time. Nothing here keeps state: the same time
+/// always gives the same picture, so frames can be drawn in any order.
+namespace ovid
+
+/// How far `t` is from `from` to `to`, 0 to 1.
+pub fn ramp(t: f32, from: f32, to: f32) -> f32 {
+    if to <= from { return if t >= to { 1.0 } else { 0.0 } }
+    std.f32.clamp((t - from) / (to - from), 0.0, 1.0)
+}
+
+pub fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// Slow, fast, slow.
+pub fn smooth(k: f32) -> f32 { let t = std.f32.clamp(k, 0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+/// Fast, then settling: for things that arrive.
+pub fn ease_out(k: f32) -> f32 { let u = 1.0 - std.f32.clamp(k, 0.0, 1.0); 1.0 - u * u * u }
+/// Slow, then fast: for things that leave.
+pub fn ease_in(k: f32) -> f32 { let t = std.f32.clamp(k, 0.0, 1.0); t * t * t }
+pub fn ease_in_out(k: f32) -> f32 {
+    let t = std.f32.clamp(k, 0.0, 1.0)
+    if t < 0.5 { 4.0 * t * t * t } else { let u = 2.0 - 2.0 * t; 1.0 - u * u * u / 2.0 }
+}
+/// Almost all of the way at once, then a long glide.
+pub fn snap(k: f32) -> f32 {
+    let t = std.f32.clamp(k, 0.0, 1.0)
+    if t >= 1.0 { 1.0 } else { (1.0 - (-10.0 * t * 0.6931472).exp()) / 0.9990234 }
+}
+
+/// A spring let go at time 0 on its way from 0 to 1. `beats` is how many times
+/// it would swing in a second, `damp` how soon it stops: 1 never overshoots,
+/// 0.5 swings past and back.
+pub fn spring(t: f32, beats: f32, damp: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    let w = 6.2831855 * beats
+    if damp >= 0.999 { return 1.0 - (-w * t).exp() * (1.0 + w * t) }
+    let d = w * (1.0 - damp * damp).sqrt()
+    1.0 - (-damp * w * t).exp() * ((d * t).cos() + damp * w / d * (d * t).sin())
+}
+
+/// A number from 0 to 1 that looks random and is always the same for `n`.
+@overflow(wrap)
+pub fn chance(n: u64) -> f32 {
+    let x = n + 0x9E3779B97F4A7C15
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB
+    ((x ^ (x >> 31)) >> 40).to_f32() / 16777216.0
+}
+
+/// Smooth wandering between -1 and 1; `seed` gives each thing its own way.
+pub fn wander(t: f32, seed: u64) -> f32 {
+    let i = t.floor()
+    let f = t - i
+    let n = (i.to_i64() + 1000000).to_u64() + seed * 7919
+    lerp(chance(n), chance(n + 1), f * f * (3.0 - 2.0 * f)) * 2.0 - 1.0
+}
+
+/// A point in space, for films that need depth.
+@derive(Copy, Show)
+pub struct Vec3 { x: f32, y: f32, z: f32 }
+
+pub fn at3(x: f32, y: f32, z: f32) -> Vec3 { Vec3 { x, y, z } }
+
+/// Turn around the upright axis.
+pub fn Vec3.spin(p: Vec3, a: f32) -> Vec3 { at3(p.x * a.cos() + p.z * a.sin(), p.y, p.z * a.cos() - p.x * a.sin()) }
+/// Tip forward or back.
+pub fn Vec3.tilt(p: Vec3, a: f32) -> Vec3 { at3(p.x, p.y * a.cos() - p.z * a.sin(), p.y * a.sin() + p.z * a.cos()) }
+
+/// Where a point is on a screen `lens` away from the eye, and how large things
+/// are there. Behind the eye there is nothing.
+pub fn Vec3.seen(p: Vec3, lens: f32) -> Option<(f32, f32, f32)> {
+    let d = p.z + lens
+    if d < lens * 0.05 { return .None }
+    let k = lens / d
+    .Some((p.x * k, p.y * k, k))
+}
+
+test "motion starts and ends where it should" {
+    for k in [0.0f32, 1.0] { for v in [smooth(k), ease_out(k), ease_in(k), ease_in_out(k), snap(k)] { assert std.f32.abs(v - k) < 0.0001 } }
+    assert spring(0.0, 2.0, 0.5) == 0.0
+    assert std.f32.abs(spring(5.0, 2.0, 0.5) - 1.0) < 0.0001
+    let most: f32 = 0.0
+    let calm: f32 = 0.0
+    for i in 0u64..200 {
+        most = std.f32.max(most, spring(i.to_f32() / 100.0, 2.0, 0.5))
+        calm = std.f32.max(calm, spring(i.to_f32() / 100.0, 2.0, 1.0))
+    }
+    assert most > 1.1 && calm <= 1.0
+    assert ramp(3.0, 2.0, 4.0) == 0.5 && ramp(9.0, 2.0, 4.0) == 1.0 && ramp(2.0, 2.0, 2.0) == 1.0
+}

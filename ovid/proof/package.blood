@@ -1,0 +1,9 @@
+Package {
+    name: "ovid_proof"
+    version: "0.1.0"
+    entry: "ovid_proof.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "ovid" }
+    ]
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "ovid_hello"
+    version: "0.1.0"
+    entry: "ovid_hello.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "ovid" }
+    ]
+}

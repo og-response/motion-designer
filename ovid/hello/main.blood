@@ -1,0 +1,21 @@
+/// The smallest film: a ball swings in, a word fades in under it.
+namespace ovid_hello
+
+struct Hello { font: ovid.Font }
+
+impl ovid.Film for Hello {
+    fn spec(f: Hello) -> ovid.Spec { ovid.Spec { length: 3.0, moments: 8 } }
+
+    fn draw(f: Hello, mut c: ovid.Canvas, t: f32) {
+        c.clear(ovid.hex(0x101014))
+        let x = ovid.lerp(-300.0, 960.0, ovid.spring(t, 1.2, 0.6))
+        c.fill(ovid.circle(x, 480.0, 180.0), ovid.flat(ovid.hex(0xFF5A36)))
+        c.fade(ovid.ramp(t, 0.8, 1.2))
+        c.text(f.font, "Hello", 960.0, 860.0, ovid.Type { size: 120.0, align: .Center }, ovid.flat(ovid.gray(1.0)))
+    }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let .Some(font) = ovid.Font.parse(std.sys.Fs.read("tour/fonts/Inter-Display.ttf")?) else { return }
+    provide { std.tasks.PoolTasks } { ovid.run(Hello { font }, .None)? }
+}

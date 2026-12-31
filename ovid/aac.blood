@@ -1,0 +1,355 @@
+/// AAC-LC sound, ISO/IEC 14496-3: long blocks, one step size for each band,
+/// levels in the pair code that reaches any size. It aims at a steady
+/// quality, not at the fewest bits; next to the picture sound is small.
+namespace ovid.aac
+
+/// Samples in a frame.
+pub const FRAME: u64 = 1024
+
+/// Where each band of the spectrum begins, at 44.1 and 48 kHz.
+const BANDS: [u64; 50] = [
+    0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 48, 56, 64, 72, 80, 88, 96, 108, 120, 132, 144, 160, 176, 196, 216, 240, 264, 292, 320,
+    352, 384, 416, 448, 480, 512, 544, 576, 608, 640, 672, 704, 736, 768, 800, 832, 864, 896, 928, 1024,
+]
+
+/// The codes for a step size's distance from the one before, -60 to 60.
+const STEP_CODE: [u32; 121] = [
+    0x3ffe8, 0x3ffe6, 0x3ffe7, 0x3ffe5, 0x7fff5, 0x7fff1, 0x7ffed, 0x7fff6, 0x7ffee, 0x7ffef, 0x7fff0, 0x7fffc, 0x7fffd, 0x7ffff, 0x7fffe, 0x7fff7,
+    0x7fff8, 0x7fffb, 0x7fff9, 0x3ffe4, 0x7fffa, 0x3ffe3, 0x1ffef, 0x1fff0, 0x0fff5, 0x1ffee, 0x0fff2, 0x0fff3, 0x0fff4, 0x0fff1, 0x07ff6, 0x07ff7,
+    0x03ff9, 0x03ff5, 0x03ff7, 0x03ff3, 0x03ff6, 0x03ff2, 0x01ff7, 0x01ff5, 0x00ff9, 0x00ff7, 0x00ff6, 0x007f9, 0x00ff4, 0x007f8, 0x003f9, 0x003f7,
+    0x003f5, 0x001f8, 0x001f7, 0x000fa, 0x000f8, 0x000f6, 0x00079, 0x0003a, 0x00038, 0x0001a, 0x0000b, 0x00004, 0x00000, 0x0000a, 0x0000c, 0x0001b,
+    0x00039, 0x0003b, 0x00078, 0x0007a, 0x000f7, 0x000f9, 0x001f6, 0x001f9, 0x003f4, 0x003f6, 0x003f8, 0x007f5, 0x007f4, 0x007f6, 0x007f7, 0x00ff5,
+    0x00ff8, 0x01ff4, 0x01ff6, 0x01ff8, 0x03ff8, 0x03ff4, 0x0fff0, 0x07ff4, 0x0fff6, 0x07ff5, 0x3ffe2, 0x7ffd9, 0x7ffda, 0x7ffdb, 0x7ffdc, 0x7ffdd,
+    0x7ffde, 0x7ffd8, 0x7ffd2, 0x7ffd3, 0x7ffd4, 0x7ffd5, 0x7ffd6, 0x7fff2, 0x7ffdf, 0x7ffe7, 0x7ffe8, 0x7ffe9, 0x7ffea, 0x7ffeb, 0x7ffe6, 0x7ffe0,
+    0x7ffe1, 0x7ffe2, 0x7ffe3, 0x7ffe4, 0x7ffe5, 0x7ffd7, 0x7ffec, 0x7fff4, 0x7fff3,
+]
+const STEP_BITS: [u8; 121] = [
+    18, 18, 18, 18, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 18, 19, 18, 17, 17, 16, 17, 16, 16, 16, 16, 15, 15,
+    14, 14, 14, 14, 14, 14, 13, 13, 12, 12, 12, 11, 12, 11, 10, 10, 10, 9, 9, 8, 8, 8, 7, 6, 6, 5, 4, 3, 1, 4, 4, 5,
+    6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 10, 11, 11, 11, 11, 12, 12, 13, 13, 13, 14, 14, 16, 15, 16, 15, 18, 19, 19, 19, 19, 19,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+]
+
+/// The codes of two levels, 17 times the first and the second; 16 stands for
+/// any level from 16 on.
+const PAIR_CODE: [u32; 289] = [
+    0x000, 0x006, 0x019, 0x03d, 0x09c, 0x0c6, 0x1a7, 0x390, 0x3c2, 0x3df, 0x7e6, 0x7f3, 0xffb, 0x7ec, 0xffa, 0xffe, 0x38e,
+    0x005, 0x001, 0x008, 0x014, 0x037, 0x042, 0x092, 0x0af, 0x191, 0x1a5, 0x1b5, 0x39e, 0x3c0, 0x3a2, 0x3cd, 0x7d6, 0x0ae,
+    0x017, 0x007, 0x009, 0x018, 0x039, 0x040, 0x08e, 0x0a3, 0x0b8, 0x199, 0x1ac, 0x1c1, 0x3b1, 0x396, 0x3be, 0x3ca, 0x09d,
+    0x03c, 0x015, 0x016, 0x01a, 0x03b, 0x044, 0x091, 0x0a5, 0x0be, 0x196, 0x1ae, 0x1b9, 0x3a1, 0x391, 0x3a5, 0x3d5, 0x094,
+    0x09a, 0x036, 0x038, 0x03a, 0x041, 0x08c, 0x09b, 0x0b0, 0x0c3, 0x19e, 0x1ab, 0x1bc, 0x39f, 0x38f, 0x3a9, 0x3cf, 0x093,
+    0x0bf, 0x03e, 0x03f, 0x043, 0x045, 0x09e, 0x0a7, 0x0b9, 0x194, 0x1a2, 0x1ba, 0x1c3, 0x3a6, 0x3a7, 0x3bb, 0x3d4, 0x09f,
+    0x1a0, 0x08f, 0x08d, 0x090, 0x098, 0x0a6, 0x0b6, 0x0c4, 0x19f, 0x1af, 0x1bf, 0x399, 0x3bf, 0x3b4, 0x3c9, 0x3e7, 0x0a8,
+    0x1b6, 0x0ab, 0x0a4, 0x0aa, 0x0b2, 0x0c2, 0x0c5, 0x198, 0x1a4, 0x1b8, 0x38c, 0x3a4, 0x3c4, 0x3c6, 0x3dd, 0x3e8, 0x0ad,
+    0x3af, 0x192, 0x0bd, 0x0bc, 0x18e, 0x197, 0x19a, 0x1a3, 0x1b1, 0x38d, 0x398, 0x3b7, 0x3d3, 0x3d1, 0x3db, 0x7dd, 0x0b4,
+    0x3de, 0x1a9, 0x19b, 0x19c, 0x1a1, 0x1aa, 0x1ad, 0x1b3, 0x38b, 0x3b2, 0x3b8, 0x3ce, 0x3e1, 0x3e0, 0x7d2, 0x7e5, 0x0b7,
+    0x7e3, 0x1bb, 0x1a8, 0x1a6, 0x1b0, 0x1b2, 0x1b7, 0x39b, 0x39a, 0x3ba, 0x3b5, 0x3d6, 0x7d7, 0x3e4, 0x7d8, 0x7ea, 0x0ba,
+    0x7e8, 0x3a0, 0x1bd, 0x1b4, 0x38a, 0x1c4, 0x392, 0x3aa, 0x3b0, 0x3bc, 0x3d7, 0x7d4, 0x7dc, 0x7db, 0x7d5, 0x7f0, 0x0c1,
+    0x7fb, 0x3c8, 0x3a3, 0x395, 0x39d, 0x3ac, 0x3ae, 0x3c5, 0x3d8, 0x3e2, 0x3e6, 0x7e4, 0x7e7, 0x7e0, 0x7e9, 0x7f7, 0x190,
+    0x7f2, 0x393, 0x1be, 0x1c0, 0x394, 0x397, 0x3ad, 0x3c3, 0x3c1, 0x3d2, 0x7da, 0x7d9, 0x7df, 0x7eb, 0x7f4, 0x7fa, 0x195,
+    0x7f8, 0x3bd, 0x39c, 0x3ab, 0x3a8, 0x3b3, 0x3b9, 0x3d0, 0x3e3, 0x3e5, 0x7e2, 0x7de, 0x7ed, 0x7f1, 0x7f9, 0x7fc, 0x193,
+    0xffd, 0x3dc, 0x3b6, 0x3c7, 0x3cc, 0x3cb, 0x3d9, 0x3da, 0x7d3, 0x7e1, 0x7ee, 0x7ef, 0x7f5, 0x7f6, 0xffc, 0xfff, 0x19d,
+    0x1c2, 0x0b5, 0x0a1, 0x096, 0x097, 0x095, 0x099, 0x0a0, 0x0a2, 0x0ac, 0x0a9, 0x0b1, 0x0b3, 0x0bb, 0x0c0, 0x18f, 0x004,
+]
+const PAIR_BITS: [u8; 289] = [
+    4, 5, 6, 7, 8, 8, 9, 10, 10, 10, 11, 11, 12, 11, 12, 12, 10, 5, 4, 5, 6, 7, 7, 8, 8, 9, 9, 9, 10, 10, 10, 10, 11, 8,
+    6, 5, 5, 6, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 8, 7, 6, 6, 6, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 8,
+    8, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 8, 8, 7, 7, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 8,
+    9, 8, 8, 8, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 10, 8, 9, 8, 8, 8, 8, 8, 8, 9, 9, 9, 10, 10, 10, 10, 10, 10, 8,
+    10, 9, 8, 8, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 11, 8, 10, 9, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 10, 11, 11, 8,
+    11, 9, 9, 9, 9, 9, 9, 10, 10, 10, 10, 10, 11, 10, 11, 11, 8, 11, 10, 9, 9, 10, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 8,
+    11, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 9, 11, 10, 9, 9, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 9,
+    11, 10, 10, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 9, 12, 10, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 9,
+    9, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 9, 5,
+]
+
+/// No code is the start of another and none is left unused: what a slip in
+/// the tables above would break.
+test "the codes fill their tree" {
+    let a: u64 = 0
+    for i in 0u64..121 {
+        a += 1u64 << (19 - STEP_BITS[i].to_u64())
+        for k in 0u64..121 { if k != i && STEP_BITS[k] >= STEP_BITS[i] { assert STEP_CODE[k] >> (STEP_BITS[k] - STEP_BITS[i]).to_u32() != STEP_CODE[i] } }
+    }
+    assert a == 1u64 << 19
+    let b: u64 = 0
+    for i in 0u64..289 {
+        b += 1u64 << (12 - PAIR_BITS[i].to_u64())
+        for k in 0u64..289 { if k != i && PAIR_BITS[k] >= PAIR_BITS[i] { assert PAIR_CODE[k] >> (PAIR_BITS[k] - PAIR_BITS[i]).to_u32() != PAIR_CODE[i] } }
+    }
+    assert b == 1u64 << 12
+}
+
+// ---- The spectrum ----
+
+/// The turns and window of a 2048-sample transform, worked out once.
+struct Turns {
+    window: Vec<f64>
+    re: Vec<f64>
+    im: Vec<f64>
+    wr: Vec<f64>
+    wi: Vec<f64>
+    /// How many steps each level stands for.
+    whole: Vec<f64>
+}
+
+const HALF: u64 = 512
+
+fn Turns.new() -> Turns {
+    let t = Turns { window: Vec.new<f64>(), re: Vec.new<f64>(), im: Vec.new<f64>(), wr: Vec.new<f64>(), wi: Vec.new<f64>(), whole: Vec.with_capacity<f64>(8192) }
+    for n in 0..2 * FRAME { t.window.push((std.f64.PI / 2048.0 * (n.to_f64() + 0.5)).sin()) }
+    for n in 0..HALF {
+        let a = -std.f64.PI * (8 * n + 1).to_f64() / 8192.0
+        t.re.push(a.cos())
+        t.im.push(a.sin())
+        let b = -2.0 * std.f64.PI * n.to_f64() / HALF.to_f64()
+        t.wr.push(b.cos())
+        t.wi.push(b.sin())
+    }
+    for l in 0u64..8192 { t.whole.push(std.f64.pow(l.to_f64(), 4.0 / 3.0)) }
+    t
+}
+
+/// The modified cosine transform of 2048 windowed samples: folded to half as
+/// many, then a Fourier transform of a quarter as many pairs.
+fn spectrum(t: Turns, x: [f64], mut out: [f64; 1024]) requires x.len == 2048 {
+    let u = [0.0f64; 1024]
+    for n in 0u64..512 {
+        u[n] = -x[1535 - n] * t.window[1535 - n] - x[1536 + n] * t.window[1536 + n]
+        u[512 + n] = x[n] * t.window[n] - x[1023 - n] * t.window[1023 - n]
+    }
+    let zr = [0.0f64; 512]
+    let zi = [0.0f64; 512]
+    for n in 0..HALF {
+        // Pairs go in with the bits of their place turned round.
+        let p = n.reverse_bits() >> 55
+        let a = u[2 * n]
+        let b = u[1023 - 2 * n]
+        zr[p] = a * t.re[n] - b * t.im[n]
+        zi[p] = a * t.im[n] + b * t.re[n]
+    }
+    let size: u64 = 2
+    while size <= HALF {
+        let half = size / 2
+        let step = HALF / size
+        for from in 0..HALF / size {
+            for k in 0..half {
+                let i = from * size + k
+                let j = i + half
+                let wr = t.wr[k * step]
+                let wi = t.wi[k * step]
+                let br = zr[j] * wr - zi[j] * wi
+                let bi = zr[j] * wi + zi[j] * wr
+                zr[j] = zr[i] - br
+                zi[j] = zi[i] - bi
+                zr[i] = zr[i] + br
+                zi[i] = zi[i] + bi
+            }
+        }
+        size = size * 2
+    }
+    for k in 0..HALF {
+        out[2 * k] = 2.0 * (zr[k] * t.re[k] - zi[k] * t.im[k])
+        out[1023 - 2 * k] = -2.0 * (zr[k] * t.im[k] + zi[k] * t.re[k])
+    }
+}
+
+test "the fast transform is the slow one" {
+    let t = Turns.new()
+    let x = Vec.new<f64>()
+    for n in 0u64..2048 { x.push((n * n % 611).to_f64() - 300.0) }
+    let got = [0.0f64; 1024]
+    spectrum(t, x, mut got)
+    for k in [0u64, 1, 2, 77, 511, 512, 900, 1023] {
+        let want: f64 = 0.0
+        for n in 0u64..2048 { want = want + 2.0 * t.window[n] * x[n] * (std.f64.PI / 1024.0 * (n.to_f64() + 512.5) * (k.to_f64() + 0.5)).cos() }
+        assert std.f64.abs(got[k] - want) < 0.001
+    }
+}
+
+// ---- Levels ----
+
+/// One channel of a frame: its levels and the step size of each band; a band
+/// with step 0 is silent.
+struct Channel { level: [i32; 1024], step: [i32; 49] }
+
+/// Loudness below which a band is not worth sending, per line, near where
+/// hearing is best; samples are up to 32768.
+const FLOOR: f64 = 40.0
+
+/// The level a size of `v` steps is sent as: `v` to the power of three
+/// quarters, rounded a little down.
+@inline(always)
+fn level_of(v: f64) -> f64 { let r = v.sqrt(); (r * r.sqrt() + 0.4054).floor() }
+
+/// Choose each band's step so its error stays `room` decibels under the band,
+/// and round. High bands may be coarser.
+fn quantize(x: [f64; 1024], room: f64, whole: [f64]) -> Channel {
+    let c = Channel { level: [0i32; 1024], step: [0i32; 49] }
+    // Nothing above 17 kHz.
+    for b in 0u64..44 {
+        let from = BANDS[b]
+        let to = BANDS[b + 1]
+        let n = (to - from).to_f64()
+        let power: f64 = 0.0
+        let peak: f64 = 0.0
+        for k in from..to {
+            power = power + x[k] * x[k]
+            peak = std.f64.max(peak, std.f64.abs(x[k]))
+        }
+        power = power / n
+        if power < FLOOR * FLOOR { continue }
+        let less = room - (if b > 22 { (b - 22).to_f64() * 0.5 } else { 0.0f64 })
+        let most = std.f64.max(power * std.f64.pow(10.0, -less / 10.0), FLOOR * FLOOR / 40.0)
+        // The largest level has to fit; from there up while the error does.
+        let s = std.num.max((4.0 * std.f64.log2(peak / 160000.0)).ceil().to_i32() + 100, 1)
+        let best = s
+        for up in 0i32..80 {
+            if s + up > 250 { break }
+            let q = std.f64.pow(2.0, (s + up - 100).to_f64() / 4.0)
+            let bad: f64 = 0.0
+            for k in from..to {
+                let v = std.f64.abs(x[k])
+                let l = level_of(v / q)
+                let d = v - whole[std.num.min(l.to_u64(), whole.len() - 1)] * q
+                bad = bad + d * d
+            }
+            if bad / n > most { if up > 12 { break } } else { best = s + up }
+        }
+        let q = std.f64.pow(2.0, (best - 100).to_f64() / 4.0)
+        let any = false
+        for k in from..to {
+            let l = level_of(std.f64.abs(x[k]) / q).to_i32()
+            c.level[k] = if x[k] < 0.0 { -l } else { l }
+            if l != 0 { any = true }
+        }
+        if any { c.step[b] = best }
+    }
+    // The code for the distance between two steps ends at 60.
+    let last: i32 = 0
+    for b in 0u64..49 {
+        if c.step[b] == 0 { continue }
+        if last != 0 && (c.step[b] - last).abs() > 60 {
+            for k in BANDS[b]..BANDS[b + 1] { c.level[k] = 0 }
+            c.step[b] = 0
+            continue
+        }
+        last = c.step[b]
+    }
+    c
+}
+
+fn write_channel(mut b: ovid.bits.Bits, c: Channel) {
+    let gain: i32 = 0
+    for s in c.step { if s != 0 { gain = s; break } }
+    b.put(gain.to_u64(), 8)
+    // Runs of bands with the same code: 11 for levels, 0 for silence.
+    let i: u64 = 0
+    while i < 49 {
+        let loud = c.step[i] != 0
+        let n: u64 = 0
+        while i + n < 49 && (c.step[i + n] != 0) == loud { n += 1 }
+        b.put(if loud { 11u64 } else { 0u64 }, 4)
+        let left = n
+        while left >= 31 { b.put(31, 5); left -= 31 }
+        b.put(left, 5)
+        i += n
+    }
+    let last = gain
+    for s in c.step {
+        if s == 0 { continue }
+        let d = (s - last + 60).to_u64()
+        b.put(STEP_CODE[d].to_u64(), STEP_BITS[d].to_u64())
+        last = s
+    }
+    // No pulses, no shaped noise, no gain control.
+    b.put(0, 3)
+    for band in 0u64..49 {
+        if c.step[band] == 0 { continue }
+        for p in BANDS[band] / 2..BANDS[band + 1] / 2 {
+            let u = c.level[2 * p]
+            let v = c.level[2 * p + 1]
+            let i = std.num.min(u.abs(), 16).to_u64() * 17 + std.num.min(v.abs(), 16).to_u64()
+            b.put(PAIR_CODE[i].to_u64(), PAIR_BITS[i].to_u64())
+            if u != 0 { b.put(if u < 0 { 1u64 } else { 0u64 }, 1) }
+            if v != 0 { b.put(if v < 0 { 1u64 } else { 0u64 }, 1) }
+            beyond(mut b, u)
+            beyond(mut b, v)
+        }
+    }
+}
+
+/// What code 16 leaves to say: the bits of a level, with their number first.
+fn beyond(mut b: ovid.bits.Bits, v: i32) {
+    if v.abs() < 16 { return }
+    let a = v.abs().to_u64()
+    let n = 63 - a.leading_zeros()
+    for _i in 4..n { b.put(1, 1) }
+    b.put(0, 1)
+    b.put(a - (1u64 << n), n)
+}
+
+/// Stereo samples, -1 to 1, as AAC frames for `ovid.mp4`. `rate` is 48000 or
+/// 44100. Frames are encoded on all cores.
+pub fn encode(left: [f32], right: [f32], rate: u64) -> ovid.mp4.Sound needs { std.tasks.Tasks } requires left.len == right.len && (rate == 48000 || rate == 44100) {
+    let n = left.len()
+    // The first frame only leads in; the last must reach past the end.
+    let count = (n + FRAME - 1) / FRAME + 1
+    let turns = Turns.new()
+    let frames = std.tasks.for_n_bounded(count, std.tasks.Tasks.width(), { i => frame(turns, left, right, i) })
+    let index: u64 = if rate == 48000 { 3 } else { 4 }
+    let setup: Vec<u8> = [(2 << 3 | index >> 1).to_u8(), ((index & 1) << 7 | 2 << 3).to_u8()]
+    ovid.mp4.Sound { rate, channels: 2, setup, frames, lead: FRAME, length: n }
+}
+
+/// The most bits a decoder has room for in a frame of two channels.
+const MOST: u64 = 12288
+
+/// Frame `i`: samples from 1024 before its own to its end.
+fn frame(t: Turns, left: [f32], right: [f32], i: u64) -> Vec<u8> {
+    let (l, l_room) = lines(t, left, i)
+    let (r, r_room) = lines(t, right, i)
+    let less: f64 = 0.0
+    while true {
+        let b = ovid.bits.Bits.new()
+        // A pair of channels that share their window: long, a sine, 49 bands.
+        b.put(1, 3)
+        b.put(0, 4)
+        b.put(1, 1)
+        b.put(0, 4)
+        b.put(49, 6)
+        b.put(0, 1)
+        b.put(0, 2)
+        write_channel(mut b, quantize(l, l_room - less, t.whole))
+        write_channel(mut b, quantize(r, r_room - less, t.whole))
+        b.put(7, 3)
+        if b.count() <= MOST { return b.finish() }
+        less = less + 3.0
+    }
+    Vec.new<u8>()
+}
+
+/// The spectrum of one side of frame `i`, and how many decibels its error
+/// should stay under it.
+fn lines(t: Turns, side: [f32], i: u64) -> ([f64; 1024], f64) {
+    let x = Vec.filled<f64>(2048, 0.0f64)
+    let loud: f64 = 0.0
+    let soft: f64 = 1.0e30
+    let sum: f64 = 0.0
+    for k in 0u64..2048 {
+        let at = i * FRAME + k
+        let v = if at < FRAME || at - FRAME >= side.len() { 0.0f32 } else { side[at - FRAME] }
+        x[k] = std.f64.clamp(v.to_f64(), -1.0, 1.0) * 32767.0
+        sum = sum + x[k] * x[k]
+        if k % 256 == 255 {
+            // How much louder a moment is than any before it in the frame.
+            loud = std.f64.max(loud, sum / (soft + 1.0e5))
+            soft = std.f64.min(soft, sum)
+            sum = 0.0
+        }
+    }
+    let out = [0.0f64; 1024]
+    spectrum(t, x, mut out)
+    // A sudden sound spreads its error over the quiet before it.
+    (out, if loud > 30.0 { 36.0 } else { 28.0 })
+}

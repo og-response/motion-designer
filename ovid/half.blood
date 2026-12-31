@@ -1,0 +1,190 @@
+/// The last frame at every half pixel, worked out once and only where a search
+/// looks, so trying a motion is comparing pixels and no arithmetic.
+namespace ovid.half
+
+pub struct Halves {
+    step: u64
+    rows: u64
+    /// Half-way to the next column, to the next row, and both.
+    x: Vec<u8>
+    y: Vec<u8>
+    xy: Vec<u8>
+    /// Which bands of 16 rows are done.
+    done: Vec<bool>
+    tmp: Vec<i16>
+}
+
+pub fn Halves.new(step: u64, rows: u64) -> Halves {
+    Halves {
+        step, rows
+        x: Vec.filled<u8>(step * rows, 0u8), y: Vec.filled<u8>(step * rows, 0u8), xy: Vec.filled<u8>(step * rows, 0u8)
+        done: Vec.filled<bool>(rows / 16, false), tmp: Vec.filled<i16>(step, 0i16)
+    }
+}
+
+/// Forget the frame before.
+pub fn Halves.reset(mut h: Halves) { for i in 0..h.done.len() { h.done[i] = false } }
+
+/// Whether the `n` x `n` block at (x, y), `part` quarters further, stays far
+/// enough inside for its filters.
+@inline(always)
+pub fn Halves.holds(h: Halves, x: i64, y: i64, n: u64, part: i32) -> bool {
+    let (before, after) = if part == 0 { (0i64, 0i64) } else { (2i64, 4i64) }
+    x >= before && y >= before && x + n.to_i64() + after <= h.step.to_i64() && y + n.to_i64() + after <= h.rows.to_i64()
+}
+
+/// Make the rows from `y` to `to` ready.
+@inline
+pub fn Halves.ready(mut h: Halves, f: [u8], y: u64, to: u64) {
+    for b in y / 16..(to + 15) / 16 {
+        if b < h.done.len() && !h.done[b] {
+            h.done[b] = true
+            for r in std.num.max(b * 16, 2)..std.num.min(b * 16 + 16, h.rows - 3) { h.row(f, r) }
+        }
+    }
+}
+
+priv fn Halves.row(mut h: Halves, f: [u8], r: u64) {
+    let s = h.step
+    let at = r * s
+    across(f[at..at + s], mut h.x[at + 2..at + s - 3])
+    down(f[at - 2 * s..at - s], f[at - s..at], f[at..at + s], f[at + s..at + 2 * s], f[at + 2 * s..at + 3 * s], f[at + 3 * s..at + 4 * s], mut h.tmp, mut h.y[at..at + s])
+    both(h.tmp, mut h.xy[at + 2..at + s - 3])
+}
+
+@inline(always) @overflow(wrap)
+fn clip(v: i32) -> u8 { std.num.min(std.num.max(v, 0i32), 255i32).to_u8() }
+
+@inline(always) @overflow(wrap)
+fn six(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32) -> i32 { a + f - 5 * (b + e) + 20 * (c + d) }
+
+@overflow(wrap)
+fn across(p: [u8], mut out: [u8]) {
+    let n = out.len()
+    let a = p[0..n]
+    let b = p[1..n + 1]
+    let c = p[2..n + 2]
+    let d = p[3..n + 3]
+    let e = p[4..n + 4]
+    let f = p[5..n + 5]
+    for x in 0..n { out[x] = clip((six(a[x].to_i32(), b[x].to_i32(), c[x].to_i32(), d[x].to_i32(), e[x].to_i32(), f[x].to_i32()) + 16) >> 5) }
+}
+
+@overflow(wrap)
+fn down(r0: [u8], r1: [u8], r2: [u8], r3: [u8], r4: [u8], r5: [u8], mut tmp: [i16], mut out: [u8]) {
+    let n = out.len()
+    let (a, b, c, d, e, f) = (r0[0..n], r1[0..n], r2[0..n], r3[0..n], r4[0..n], r5[0..n])
+    let t = tmp.len()
+    if t != n { return }
+    for x in 0..n {
+        let v = six(a[x].to_i32(), b[x].to_i32(), c[x].to_i32(), d[x].to_i32(), e[x].to_i32(), f[x].to_i32())
+        tmp[x] = v.to_i16()
+        out[x] = clip((v + 16) >> 5)
+    }
+}
+
+@overflow(wrap)
+fn both(p: [i16], mut out: [u8]) {
+    let n = out.len()
+    let a = p[0..n]
+    let b = p[1..n + 1]
+    let c = p[2..n + 2]
+    let d = p[3..n + 3]
+    let e = p[4..n + 4]
+    let f = p[5..n + 5]
+    for x in 0..n { out[x] = clip((six(a[x].to_i32(), b[x].to_i32(), c[x].to_i32(), d[x].to_i32(), e[x].to_i32(), f[x].to_i32()) + 512) >> 10) }
+}
+
+/// How far the `n` x `n` block of `src` at `so` is from the last frame `g` at
+/// `at`, `part` quarters further: 4 times down plus right. ITU-T H.264, 8.4.2.2.1.
+pub fn Halves.differ(h: Halves, g: [u8], src: [u8], so: u64, at: u64, part: i32, n: u64) -> i32 {
+    let s = h.step
+    match part {
+        0 => near(src, so, g, at, s, n)
+        1 => between(src, so, g, at, h.x, at, s, n)
+        2 => near(src, so, h.x, at, s, n)
+        3 => between(src, so, g, at + 1, h.x, at, s, n)
+        4 => between(src, so, g, at, h.y, at, s, n)
+        5 => between(src, so, h.x, at, h.y, at, s, n)
+        6 => between(src, so, h.x, at, h.xy, at, s, n)
+        7 => between(src, so, h.x, at, h.y, at + 1, s, n)
+        8 => near(src, so, h.y, at, s, n)
+        9 => between(src, so, h.y, at, h.xy, at, s, n)
+        10 => near(src, so, h.xy, at, s, n)
+        11 => between(src, so, h.y, at + 1, h.xy, at, s, n)
+        12 => between(src, so, g, at + s, h.y, at, s, n)
+        13 => between(src, so, h.x, at + s, h.y, at, s, n)
+        14 => between(src, so, h.x, at + s, h.xy, at, s, n)
+        _ => between(src, so, h.x, at + s, h.y, at + 1, s, n)
+    }
+}
+
+/// The block itself, into `out` at `oo`, 16 to a row.
+pub fn Halves.take(h: Halves, g: [u8], at: u64, part: i32, n: u64, mut out: [u8; 256], oo: u64) {
+    let s = h.step
+    match part {
+        0 => mix(g, at, g, at, s, n, mut out, oo)
+        1 => mix(g, at, h.x, at, s, n, mut out, oo)
+        2 => mix(h.x, at, h.x, at, s, n, mut out, oo)
+        3 => mix(g, at + 1, h.x, at, s, n, mut out, oo)
+        4 => mix(g, at, h.y, at, s, n, mut out, oo)
+        5 => mix(h.x, at, h.y, at, s, n, mut out, oo)
+        6 => mix(h.x, at, h.xy, at, s, n, mut out, oo)
+        7 => mix(h.x, at, h.y, at + 1, s, n, mut out, oo)
+        8 => mix(h.y, at, h.y, at, s, n, mut out, oo)
+        9 => mix(h.y, at, h.xy, at, s, n, mut out, oo)
+        10 => mix(h.xy, at, h.xy, at, s, n, mut out, oo)
+        11 => mix(h.y, at + 1, h.xy, at, s, n, mut out, oo)
+        12 => mix(g, at + s, h.y, at, s, n, mut out, oo)
+        13 => mix(h.x, at + s, h.y, at, s, n, mut out, oo)
+        14 => mix(h.x, at + s, h.xy, at, s, n, mut out, oo)
+        _ => mix(h.x, at + s, h.y, at + 1, s, n, mut out, oo)
+    }
+}
+
+/// Both rows' means, rounded up.
+@inline(always) @overflow(wrap)
+fn mean(a: simd<u8, 16>, b: simd<u8, 16>) -> simd<u8, 16> {
+    std.simd.u8x16.wrapping_sub(a | b, ((a ^ b) >> std.simd.u8x16.splat(1)))
+}
+
+@inline(always) @overflow(wrap)
+fn far(acc: simd<u32, 4>, a: simd<u8, 16>, b: simd<u8, 16>, only: simd<u8, 16>) -> simd<u32, 4> {
+    std.simd.u8x16.udot(acc, std.simd.u8x16.wrapping_sub(std.simd.u8x16.max(a, b), std.simd.u8x16.min(a, b)), only)
+}
+
+/// Ones where a block `n` wide has pixels.
+@inline(always)
+fn ones(n: u64) -> simd<u8, 16> {
+    if n == 16 { std.simd.u8x16.splat(1) } else { std.simd.u8x16.from_array([1u8, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0]) }
+}
+
+@overflow(wrap)
+fn near(p: [u8], po: u64, q: [u8], qo: u64, step: u64, n: u64) -> i32 {
+    let acc = std.simd.u32x4.splat(0)
+    let only = ones(n)
+    for y in 0..n { acc = far(acc, std.simd.u8x16.load(p, po + y * step), std.simd.u8x16.load(q, qo + y * step), only) }
+    std.simd.u32x4.reduce_add(acc).to_i32()
+}
+
+@overflow(wrap)
+fn between(p: [u8], po: u64, q: [u8], qo: u64, r: [u8], ro: u64, step: u64, n: u64) -> i32 {
+    let acc = std.simd.u32x4.splat(0)
+    let only = ones(n)
+    for y in 0..n {
+        let m = mean(std.simd.u8x16.load(q, qo + y * step), std.simd.u8x16.load(r, ro + y * step))
+        acc = far(acc, std.simd.u8x16.load(p, po + y * step), m, only)
+    }
+    std.simd.u32x4.reduce_add(acc).to_i32()
+}
+
+@overflow(wrap)
+fn mix(q: [u8], qo: u64, r: [u8], ro: u64, step: u64, n: u64, mut out: [u8; 256], oo: u64) {
+    for y in 0..n {
+        let m = mean(std.simd.u8x16.load(q, qo + y * step), std.simd.u8x16.load(r, ro + y * step))
+        if n == 16 { std.simd.u8x16.store(m, mut out, oo + y * 16) } else {
+            let v = std.simd.u8x16.to_array(m)
+            for x in 0u64..8 { out[oo + y * 16 + x] = v[x] }
+        }
+    }
+}

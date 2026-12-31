@@ -1,0 +1,359 @@
+/// The blur of motion: a frame is the mean of the moments its shutter is open
+/// for. Most of a frame stands still in all of them and what moves mostly
+/// moves a little, so moments are drawn until the mean no longer changes, and
+/// after the first three only where it still does.
+namespace ovid
+
+/// How far, in steps of 255, the mean may still be from the last one when it
+/// is good enough. It comes nearer by half or more each time.
+const NEARLY: i32 = 12
+
+/// One frame being exposed, a strip at a time.
+pub struct Blur {
+    /// The moments in the order they are asked for; the first `known` are of
+    /// this frame.
+    takes: Vec<Take>
+    known: u64
+    /// The rows with something fast in them.
+    fast: Vec<Fast>
+    /// The strip at the first moment; in the end, the mean.
+    first: Vec<u32>
+    flat: Vec<u32>
+    /// The pieces that move and are not done, and where the sums of each are.
+    open: Vec<Moving>
+    /// For each piece, whether it was ever among them, and in how many parts
+    /// the time must be before it is done.
+    seen: Vec<bool>
+    need: Vec<u64>
+    /// Of the moments so far, and of those of this round: red and blue, then
+    /// green, for the pixels of one piece after another; so far `used`.
+    sum: Vec<u32>
+    more: Vec<u32>
+    used: u64
+    /// For a card: how far each op goes.
+    ways: Vec<f32>
+    /// For the finish.
+    room: Room
+    /// How many moments the last frame took: a strip with little in motion
+    /// takes fewer than others.
+    moments: u64
+}
+
+@derive(Copy)
+struct Moving { piece: u64, at: u64 }
+
+/// Where something passes that needs the time in more than two parts.
+@derive(Copy)
+struct Fast { area: Area, need: u64 }
+
+pub fn Blur.new() -> Blur {
+    Blur { takes: Vec.new<Take>(), known: 0, fast: Vec.new<Fast>(), first: Vec.new<u32>(), flat: Vec.new<u32>(), open: Vec.new<Moving>(), seen: Vec.new<bool>(), need: Vec.new<u64>(), sum: Vec.new<u32>(), more: Vec.new<u32>(), used: 0, ways: Vec.new<f32>(), room: Room.new(), moments: 0 }
+}
+
+/// Mix the moments the shutter is open for, from `t` on, onto the canvas.
+pub fn expose<F: Film>(f: F, s: Spec, t: f64, mut c: Canvas, mut b: Blur) {
+    b.known = 0
+    if b.flat.len() != c.strip.flat.len() {
+        b.first = c.strip.px.clone()
+        b.flat = c.strip.flat.clone()
+        b.seen = Vec.filled<bool>(b.flat.len(), false)
+        b.need = Vec.filled<u64>(b.flat.len(), 0u64)
+        b.sum = Vec.filled<u32>(b.flat.len() * 2 * PIECE, 0u32)
+        b.more = b.sum.clone()
+    }
+    b.fast.clear()
+    let y: u64 = 0
+    while y < c.h {
+        let rows = std.num.min(c.h - y, TALL)
+        c.strip.window(y, rows)
+        b.strip(f, s, t, mut c)
+        store(b.first, b.flat, mut c.px, mut c.flat, c.w, c.pieces, y, rows)
+        y += rows
+    }
+    c.take.clear()
+    b.moments = b.known
+}
+
+/// The mean of the moments in the rows the canvas's strip is at.
+fn Blur.strip<F: Film>(mut b: Blur, f: F, s: Spec, t: f64, mut c: Canvas) {
+    // The shutter opens on the frame's own time, so a cut stays a cut.
+    let long = s.shutter.to_f64() / s.fps.to_f64()
+    let mid = (t + long / 2.0).to_f32()
+    b.moment(f, mut c, 0, t.to_f32())
+    std.mem.swap(mut b.first, mut c.strip.px)
+    std.mem.swap(mut b.flat, mut c.strip.flat)
+    if s.moments <= 1 { return }
+    if b.known < 3 {
+        b.record(f, mut c, 1, (t + long).to_f32())
+        b.record(f, mut c, 2, mid)
+        b.find_fast(s.moments / 2)
+    }
+    b.used = 0
+    b.open.clear()
+    for i in 0..b.seen.len() { b.seen[i] = false; b.need[i] = 0 }
+    let passed = false
+    for a in b.fast { if b.mark(c.strip, a) { passed = true } }
+    b.moment(f, mut c, 1, (t + long).to_f32())
+    b.compare(mut c.strip, false)
+    // What is the same at both ends stood still.
+    if b.open.is_empty() && !passed { return }
+    b.moment(f, mut c, 2, mid)
+    b.compare(mut c.strip, true)
+    // Now two parts of the time, each with a moment at both its ends.
+    let parts: u64 = 2
+    b.close(c.strip, parts, parts * 2 >= s.moments)
+    while !b.open.is_empty() {
+        b.reach(mut c.strip)
+        for i in 0..parts {
+            b.moment(f, mut c, 1 + parts + i, (t + long * (2 * i + 1).to_f64() / (2 * parts).to_f64()).to_f32())
+            b.gather(mut c.strip)
+        }
+        parts *= 2
+        b.close(c.strip, parts, parts * 2 >= s.moments)
+    }
+}
+
+/// Have the film draw moment `k`, which is at `t`, into its take.
+fn Blur.record<F: Film>(mut b: Blur, f: F, mut c: Canvas, k: u64, t: f32) {
+    if k >= b.takes.len() { b.takes.push(Take.new()) }
+    std.mem.swap(mut b.takes[k], mut c.take)
+    c.take.clear()
+    c.draw(f, t, .Early)
+    std.mem.swap(mut b.takes[k], mut c.take)
+    b.known = k + 1
+}
+
+/// Draw moment `k` into the canvas's strip.
+fn Blur.moment<F: Film>(mut b: Blur, f: F, mut c: Canvas, k: u64, t: f32) {
+    if k >= b.known { b.record(f, mut c, k, t) }
+    std.mem.swap(mut b.takes[k], mut c.take)
+    c.at = 0
+    if c.take.asks_in(c.strip.want.y0, c.strip.want.y1) {
+        c.skip = c.take.gone
+        c.draw(f, t, .Again)
+    }
+    c.strip.play(c.take, c.at, c.take.ops.len())
+    std.mem.swap(mut b.takes[k], mut c.take)
+}
+
+/// Find what leaps further than half its size from one moment to the next when
+/// the time is in two parts, and all it passes: it might miss a piece between
+/// them, and nobody would know. What leaps so far that no more is seen of it
+/// than a breath can be left alone. The time can be in up to `most` parts.
+fn Blur.find_fast(mut b: Blur, most: u64) {
+    b.fast.clear()
+    // The film most likely draws the same things in the same order.
+    for i in 0..b.takes[2].ops.len() {
+        let m = b.takes[2].ops[i].area
+        // What was not there yet, or is no longer, went on as in the other half.
+        let (early, late) = (b.takes[0].area_of(i), b.takes[1].area_of(i))
+        let a = early ?? m.mirrored(late ?? m)
+        let z = late ?? m.mirrored(a)
+        if a.empty() || m.empty() || z.empty() { continue }
+        let way = a.off(m) + m.off(z)
+        let large = std.num.min(m.x1 - m.x0, m.y1 - m.y0)
+        if way <= large || way > 10 * large { continue }
+        let need: u64 = 4
+        while need < most && way > large * need / 2 { need *= 2 }
+        b.fast.push(Fast { area: a.join(m).join(z), need })
+    }
+    // When as much as this leaps it is the camera that does, and no eye follows.
+    if b.fast.len() > 12 { b.fast.clear() }
+}
+
+/// How far the corners of one area are from those of another, at most.
+fn Area.off(a: Area, b: Area) -> u64 {
+    let x = std.num.max(apart(a.x0, b.x0), apart(a.x1, b.x1))
+    std.num.max(x, std.num.max(apart(a.y0, b.y0), apart(a.y1, b.y1)))
+}
+
+fn apart(a: u64, b: u64) -> u64 { if a > b { a - b } else { b - a } }
+
+/// Have the pieces something fast may pass looked at often enough. Says whether
+/// there are any in the strip.
+fn Blur.mark(mut b: Blur, c: Strip, f: Fast) -> bool {
+    let a = f.area.meet(c.want)
+    if a.empty() { return false }
+    for y in a.y0 - c.top..a.y1 - c.top { for p in a.x0 / PIECE..(a.x1 - 1) / PIECE + 1 { let i = y * c.pieces + p; b.need[i] = std.num.max(b.need[i], f.need) } }
+    true
+}
+
+/// Have the film draw the moment `t` on black.
+fn Canvas.draw<F: Film>(mut c: Canvas, f: F, t: f32, stage: Stage) {
+    c.stage = stage
+    c.now = State { m: Matrix.none(), alpha: 1.0, blend: .Over, clip: Area { x0: 0, y0: 0, x1: c.w, y1: c.h } }
+    c.saved.clear()
+    c.under.clear()
+    c.clear(gray(0.0))
+    Film.draw(f, mut c, t)
+    while !c.under.is_empty() { c.pop(Finish {}) }
+    c.stage = .Whole
+}
+
+/// Add the moment in the strip, the last one or with `middle` the one half
+/// way, wherever it is not the first.
+fn Blur.compare(mut b: Blur, mut c: Strip, middle: bool) {
+    if middle { b.gather(mut c) }
+    for i in 0..(c.want.y1 - c.top) * c.pieces {
+        let must = middle && b.need[i] > 0
+        if b.seen[i] || (!must && b.flat[i] == c.flat[i] && b.flat[i] != MIXED) { continue }
+        let (at, n) = c.piece(i)
+        fill_piece(mut b.first, mut b.flat, i, at, n)
+        fill_piece(mut c.px, mut c.flat, i, at, n)
+        if !must && same(b.first[at..at + n], c.px[at..at + n]) { continue }
+        let to = b.used
+        b.used += 2 * PIECE
+        b.seen[i] = true
+        b.open.push(Moving { piece: i, at: to })
+        std.slice.fill(mut b.sum[to..to + 2 * PIECE], 0u32)
+        std.slice.fill(mut b.more[to..to + 2 * PIECE], 0u32)
+        add_up(b.first[at..at + n], mut b.sum[to..to + 2 * PIECE])
+        // Where only the middle differs the last moment is the first.
+        if middle {
+            add_up(b.first[at..at + n], mut b.sum[to..to + 2 * PIECE])
+            add_up(c.px[at..at + n], mut b.more[to..to + 2 * PIECE])
+        } else { add_up(c.px[at..at + n], mut b.sum[to..to + 2 * PIECE]) }
+    }
+}
+
+/// Add the moment in the strip to this round's, in the pieces not done.
+fn Blur.gather(mut b: Blur, mut c: Strip) {
+    for m in b.open {
+        let (at, n) = c.piece(m.piece)
+        fill_piece(mut c.px, mut c.flat, m.piece, at, n)
+        add_up(c.px[at..at + n], mut b.more[m.at..m.at + 2 * PIECE])
+    }
+}
+
+/// Have the strip draw only the pieces that are not done.
+fn Blur.reach(b: Blur, mut c: Strip) {
+    let a = Area.none()
+    for i in 0..c.wanted.len() { c.wanted[i] = false }
+    for i in 0..c.columns.len() { c.columns[i] = false }
+    c.masked = true
+    for m in b.open {
+        let p = m.piece % c.pieces
+        let y = c.top + m.piece / c.pieces
+        c.wanted[m.piece] = true
+        c.columns[p] = true
+        a = a.join(Area { x0: p * PIECE, y0: y, x1: std.num.min(p * PIECE + PIECE, c.w), y1: y + 1 })
+    }
+    c.want = a
+}
+
+/// End a round after which the time is in `parts` parts. A piece whose mean
+/// this round hardly changed is done, and with `last` every one is.
+fn Blur.close(mut b: Blur, c: Strip, parts: u64, last: bool) {
+    // The ends of the time count once and all between twice.
+    let by = 1 + parts.trailing_zeros().to_u32()
+    let limit = NEARLY * (1i32 << by.to_i32())
+    let kept: u64 = 0
+    for k in 0..b.open.len() {
+        let m = b.open[k]
+        let off = settle_round(mut b.sum[m.at..m.at + 2 * PIECE], mut b.more[m.at..m.at + 2 * PIECE])
+        if (off <= limit && parts >= b.need[m.piece]) || last {
+            let (at, n) = c.piece(m.piece)
+            mean(b.sum[m.at..m.at + 2 * PIECE], by, mut b.first[at..at + n])
+        } else {
+            b.open[kept] = m
+            kept += 1
+        }
+    }
+    b.open.truncate(kept)
+}
+
+@overflow(wrap)
+fn same(a: [u32], b: [u32]) -> bool {
+    let d: u32 = 0
+    for i in 0..std.num.min(a.len(), b.len()) { d |= a[i] ^ b[i] }
+    d == 0
+}
+
+/// Add pixels to a piece's sums.
+@overflow(wrap)
+fn add_up(px: [u32], mut sum: [u32]) {
+    for i in 0..std.num.min(px.len(), PIECE) {
+        sum[i] += px[i] & 0xFF00FF
+        sum[PIECE + i] += (px[i] >> 8) & 255
+    }
+}
+
+/// Put a round's sum into the sum of all before it and make room for the next.
+/// Returns how far apart their means are at most, times all that is summed.
+@overflow(wrap)
+fn settle_round(mut sum: [u32], mut more: [u32]) -> i32 {
+    let off: i32 = 0
+    for i in 0..std.num.min(sum.len(), more.len()) {
+        let (s, m) = (sum[i], more[i] * 2)
+        let low = ovid.block.size((m & 0xFFFF).to_i32() - (s & 0xFFFF).to_i32())
+        let high = ovid.block.size((m >> 16).to_i32() - (s >> 16).to_i32())
+        off = std.num.max(off, std.num.max(low, high))
+        sum[i] = s + m
+        more[i] = 0
+    }
+    off
+}
+
+/// A piece's sums over 2^`by`, as pixels.
+@overflow(wrap)
+fn mean(sum: [u32], by: u32, mut px: [u32]) {
+    let half = (1u32 << by) >> 1
+    let rb = sum[0..PIECE]
+    let g = sum[PIECE..2 * PIECE]
+    for i in 0..px.len() {
+        let red = ((rb[i] >> 16) + half) >> by
+        let blue = ((rb[i] & 0xFFFF) + half) >> by
+        px[i] = 0xFF000000 | (red << 16) | (((g[i] + half) >> by) << 8) | blue
+    }
+}
+
+/// A square that slides a little or a lot.
+@derive(Copy)
+struct Pushed { speed: f32 }
+
+impl Film for Pushed {
+    fn spec(f: Pushed) -> Spec { Spec { w: 200, h: 40, fps: 60, length: 1.0, moments: 33 } }
+    fn draw(f: Pushed, mut c: Canvas, t: f32) { c.fill(rect(30.0 + t * f.speed, 10.0, 60.0, 20.0), flat(gray(1.0))) }
+}
+
+test "what moves is as light as the time it was there" {
+    for speed in [0.0f32, 40.0, 1200.0, 7200.0] {
+        let f = Pushed { speed }
+        let s = Film.spec(f)
+        let (c, b) = (Canvas.new(s.w, s.h), Blur.new())
+        expose(f, s, 0.0, mut c, mut b)
+        c.settle()
+        // Its edge passes `long` pixels while the shutter is open.
+        let long = speed / 120.0
+        for x in 0u64..200 {
+            let v = (c.px[20 * 200 + x] & 255).to_f32() / 255.0
+            let left = std.f32.clamp((x.to_f32() + 0.5 - 30.0) / std.f32.max(long, 0.001), 0.0, 1.0)
+            let right = std.f32.clamp((x.to_f32() + 0.5 - 90.0) / std.f32.max(long, 0.001), 0.0, 1.0)
+            if long < 1.0 && (x == 30 || x == 90) { continue }
+            assert std.f32.abs(v - (left - right)) < 0.07
+        }
+        assert c.px[5 * 200 + 50] == 0xFF000000
+    }
+}
+
+/// A small square that shoots across two strips and is not there at first.
+@derive(Copy)
+struct Shot {}
+
+impl Film for Shot {
+    fn spec(f: Shot) -> Spec { Spec { w: 200, h: 64, fps: 60, length: 1.0, moments: 33 } }
+    fn draw(f: Shot, mut c: Canvas, t: f32) {
+        c.clear(gray(0.0))
+        if t > 0.0 { c.fill(rect(10.0 + t * 19200.0, 22.0, 20.0, 20.0), flat(gray(1.0))) }
+    }
+}
+
+test "the trail of a small fast thing has no gaps" {
+    let f = Shot {}
+    let s = Film.spec(f)
+    let (c, b) = (Canvas.new(s.w, s.h), Blur.new())
+    expose(f, s, 0.0, mut c, mut b)
+    c.settle()
+    for y in [24u64, 31, 32, 40] { for x in 32u64..168 { assert c.px[y * 200 + x] & 255 > 8 } }
+    assert c.px[10 * 200 + 100] == 0xFF000000
+}

@@ -1,0 +1,714 @@
+/// A few rows of a picture in work. A strip fits into the memory next to a
+/// core, so every moment of a frame meets its pixels while they are still
+/// there; a whole frame would have to be fetched again for each.
+///
+/// Films made by code are mostly even ground, so a strip remembers which
+/// pieces of its rows are all one colour and touches no pixel of them until
+/// something uneven is drawn there. A pixel is `0xAARRGGBB` with colour already
+/// multiplied by alpha.
+namespace ovid
+
+/// Pixels in a piece of a row.
+const PIECE: u64 = 64
+/// Rows in a strip.
+const TALL: u64 = 32
+/// In `flat` for a piece whose pixels are not all one. No pixel looks like it:
+/// nothing clear has colour.
+const MIXED: u32 = 0x00FFFFFF
+
+/// Eight times the same number.
+@inline(always)
+fn all(v: f32) -> simd<f32, 8> { std.simd.f32x8.splat(v) }
+@inline(always)
+fn bits(v: u32) -> simd<u32, 8> { std.simd.u32x8.splat(v) }
+
+@inline(always)
+fn less(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline(always)
+fn more(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+
+/// A run of pixels in one row, covered alike: `cover` is 0 to 256.
+@derive(Copy)
+struct Span { y: u32, from: u32, to: u32, cover: u32 }
+
+struct Strip {
+    w: u64
+    /// Pieces in a row.
+    pieces: u64
+    /// Which row of the canvas is the first.
+    top: u64
+    /// The pixels. Those of an even piece may be old.
+    px: Vec<u32>
+    /// The one colour of each piece of each row, or `MIXED`.
+    flat: Vec<u32>
+    /// What is drawn at all. With `masked`, of that only the pieces `wanted`
+    /// says, which lie in the `columns`.
+    want: Area
+    masked: bool
+    wanted: Vec<bool>
+    columns: Vec<bool>
+    /// The strips under a layer, and strips to use again, all clear.
+    under: Vec<(Vec<u32>, Vec<u32>)>
+    spare: Vec<(Vec<u32>, Vec<u32>)>
+    /// Signed area each edge adds to a pixel, summed along the row; two more
+    /// columns than the strip. All zero between shapes.
+    acc: Vec<f32>
+    /// Which cells of `acc` a shape touched, a bit each, 64 to a word and
+    /// `words` words to a row: the rest of a row need not even be looked at.
+    marks: Vec<u64>
+    words: u64
+    /// The words and rows the shape reaches: first, and one past the last.
+    left: u64
+    right: u64
+    first: u64
+    last: u64
+    spans: Vec<Span>
+    /// One row of a gradient or a picture, with room past its end, and of a
+    /// blurred layer.
+    row: Vec<u32>
+    mix: Vec<f32>
+    wide: Vec<f32>
+}
+
+fn Strip.new(w: u64) -> Strip {
+    let pieces = (w + PIECE - 1) / PIECE
+    let words = (w + 65) / 64
+    Strip {
+        w, pieces, top: 0
+        px: Vec.filled<u32>(w * TALL, 0u32), flat: Vec.filled<u32>(pieces * TALL, 0u32)
+        want: Area.none(), masked: false, wanted: Vec.filled<bool>(pieces * TALL, false), columns: Vec.filled<bool>(pieces, false)
+        under: Vec.new<(Vec<u32>, Vec<u32>)>(), spare: Vec.new<(Vec<u32>, Vec<u32>)>()
+        acc: Vec.filled<f32>((w + 2) * TALL, 0.0f32), marks: Vec.filled<u64>(words * TALL, 0u64), words
+        left: words, right: 0, first: std.u64.MAX, last: 0
+        spans: Vec.new<Span>(), row: Vec.filled<u32>(w + 8, 0u32), mix: Vec.new<f32>(), wide: Vec.filled<f32>(PIECE + 8, 0.0f32)
+    }
+}
+
+/// Go to `rows` rows from `top` on, all of them wanted.
+fn Strip.window(mut s: Strip, top: u64, rows: u64) requires rows <= TALL {
+    s.top = top
+    s.want = Area { x0: 0, y0: top, x1: s.w, y1: top + rows }
+    s.masked = false
+}
+
+/// Whether anything of a box is wanted.
+fn Strip.shows(s: Strip, a: Area) -> bool {
+    let b = a.meet(s.want)
+    if b.empty() { return false }
+    if !s.masked { return true }
+    for p in b.x0 / PIECE..(b.x1 - 1) / PIECE + 1 { if s.columns[p] { return true } }
+    false
+}
+
+// ---- Even pieces ----
+
+/// Where the pixels of piece `i` begin, and how many they are.
+@inline(always) @overflow(wrap)
+fn Strip.piece(s: Strip, i: u64) -> (u64, u64) {
+    let x = i % s.pieces * PIECE
+    (i / s.pieces * s.w + x, std.num.min(s.w - x, PIECE))
+}
+
+/// Write out piece `i`, the `n` pixels at `at`, if it is even, and say it no
+/// longer is.
+@inline(always)
+fn fill_piece(mut px: [u32], mut flat: [u32], i: u64, at: u64, n: u64) {
+    let v = flat[i]
+    if v == MIXED { return }
+    for q in at..at + n { px[q] = v }
+    flat[i] = MIXED
+}
+
+@inline(always)
+priv fn Strip.open(mut s: Strip, i: u64) { if s.flat[i] != MIXED { s.write_out(i) } }
+
+@inline(never)
+priv fn Strip.write_out(mut s: Strip, i: u64) {
+    let (at, n) = s.piece(i)
+    fill_piece(mut s.px, mut s.flat, i, at, n)
+}
+
+/// Make the pixels from `from` to `to` of row `y` ready to be drawn on.
+fn Strip.ready(mut s: Strip, y: u64, from: u64, to: u64) {
+    if to <= from { return }
+    let row = (y - s.top) * s.pieces
+    for i in row + from / PIECE..row + (to - 1) / PIECE + 1 { s.open(i) }
+}
+
+/// Lay one pixel value on a run.
+@overflow(wrap)
+priv fn Strip.wash(mut s: Strip, y: u64, from: u64, to: u64, v: u32, blend: Blend) {
+    let row = (y - s.top) * s.w
+    let solid = blend is .Over && v >> 24 == 255
+    let x = from
+    while x < to {
+        let p = x / PIECE
+        let i = (y - s.top) * s.pieces + p
+        let end = std.num.min(p * PIECE + PIECE, s.w)
+        let stop = std.num.min(end, to)
+        if s.idle(i) { x = stop; continue }
+        let was = s.flat[i]
+        if x == p * PIECE && stop == end && (solid || was != MIXED) {
+            s.flat[i] = if solid { v } else { met(was, v, blend) }
+        } else if !solid || was != v {
+            s.open(i)
+            lay_one(mut s.px[row + x..row + stop], v, blend)
+        }
+        x = stop
+    }
+}
+
+/// Whether nothing of piece `i` is wanted.
+@inline(always)
+fn Strip.idle(s: Strip, i: u64) -> bool { s.masked && !s.wanted[i] }
+
+// ---- Playing a take ----
+
+/// Draw the ops `from` to `to` of a take, as far as they are wanted. Images the
+/// film must be asked for are left out.
+fn Strip.play(mut s: Strip, t: Take, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        let o = t.ops[i]
+        i += 1
+        if !s.shows(o.area) {
+            if o.what is .Push { end } { i = end + 1 }
+            continue
+        }
+        match o.what {
+            .Clear { v } => s.clear(v)
+            .Even { v } => { s.edges(t.edges[o.from..o.to], o.clip); s.paint(v, o.blend) }
+            .Shaded { g, back } => { s.edges(t.edges[o.from..o.to], o.clip); s.shade(g, back, o.blend) }
+            .Faces => s.faces(t.faces[o.from..o.to], t.tall[o.from..o.to], o.clip.meet(s.want), o.blend)
+            .Picture { .. } | .Shown { .. } => {}
+            .Read { at, wide, x, y } => {
+                s.edges(t.edges[o.from..o.to], o.clip)
+                s.lay_read(t.px, at, wide, x, y, o.alpha, o.blend)
+            }
+            .Push { .. } => s.push()
+            .Pop { tint } => s.pop(o.area.meet(s.want), o.alpha, tint, o.blend)
+            .Blurred { n } => s.lay_soft(t.softs[n], o.area.meet(s.want), o.alpha, o.blend)
+        }
+    }
+}
+
+fn Strip.clear(mut s: Strip, v: u32) {
+    for i in (s.want.y0 - s.top) * s.pieces..(s.want.y1 - s.top) * s.pieces { s.flat[i] = v }
+}
+
+/// Draw on a clear layer until `pop`.
+fn Strip.push(mut s: Strip) {
+    let (clean, clear) = s.spare.pop() ?? (Vec.filled<u32>(s.px.len(), 0u32), Vec.filled<u32>(s.flat.len(), 0u32))
+    let px = std.mem.replace(mut s.px, move clean)
+    let flat = std.mem.replace(mut s.flat, move clear)
+    s.under.push((px, flat))
+}
+
+/// Lay the layer, where it is in `a`, on what was there before `push`.
+@overflow(wrap)
+fn Strip.pop(mut s: Strip, a: Area, alpha: f32, tint: Option<u32>, blend: Blend) {
+    let .Ok(u) = try s.under.pop() else { return }
+    let (px, flat) = move u
+    let top = std.mem.replace(mut s.px, move px)
+    let ground = std.mem.replace(mut s.flat, move flat)
+    let k = (alpha * 256.0 + 0.5).to_u32()
+    for y in a.y0..a.y1 {
+        for p in a.x0 / PIECE..(a.x1 - 1) / PIECE + 1 {
+            let i = (y - s.top) * s.pieces + p
+            let v = ground[i]
+            if v == 0 || s.idle(i) { continue }
+            let (from, to) = (std.num.max(p * PIECE, a.x0), std.num.min(p * PIECE + PIECE, a.x1))
+            if v != MIXED { s.wash(y, from, to, toned(v, k, tint), blend); continue }
+            s.open(i)
+            let at = (y - s.top) * s.w
+            if k >= 256 && tint is .None { lay(mut s.px[at + from..at + to], top[at + from..at + to], blend); continue }
+            for q in from..to { s.row[q - from] = toned(top[at + q], k, tint) }
+            lay(mut s.px[at + from..at + to], s.row[0..to - from], blend)
+        }
+    }
+    for i in 0..ground.len() { ground[i] = 0 }
+    s.spare.push((move top, move ground))
+}
+
+/// A pixel of a layer, `k` / 256 as solid, and with a tint in that colour.
+@inline(always) @overflow(wrap)
+fn toned(p: u32, k: u32, tint: Option<u32>) -> u32 {
+    let v = p
+    if tint is .Some(t) { v = dim(t, (p >> 24) + (p >> 31)) }
+    if k >= 256 { v } else { dim(v, k) }
+}
+
+// ---- Shapes ----
+
+/// Add the edges of a shape. The area each covers in the pixels it crosses, and
+/// the height it leaves to all pixels right of it, go into `acc`.
+@overflow(wrap)
+priv fn Strip.edges(mut s: Strip, all: [Edge], clip: Area) {
+    let k = clip.meet(s.want)
+    let (top, bottom, left, right) = (k.y0.to_f32(), k.y1.to_f32(), k.x0.to_f32(), k.x1.to_f32())
+    for d in all {
+        // Most edges are not in the rows asked for, or right of all that is.
+        if less(d.y0, d.y1) >= bottom || more(d.y0, d.y1) <= top || less(d.x0, d.x1) >= right { continue }
+        let e = if d.y1 > d.y0 { Walk { x: d.x0, y: d.y0, slope: (d.x1 - d.x0) / (d.y1 - d.y0), sign: 1.0, from: more(d.y0, top), to: less(d.y1, bottom), left, right } }
+            else { Walk { x: d.x1, y: d.y1, slope: (d.x0 - d.x1) / (d.y0 - d.y1), sign: -1.0, from: more(d.y1, top), to: less(d.y0, bottom), left, right } }
+        if e.from >= e.to { continue }
+        let first = e.from.to_u64()
+        let last = e.to.to_u64()
+        if last.to_f32() < e.to { last += 1 }
+        s.first = std.num.min(s.first, first)
+        s.last = std.num.max(s.last, last)
+        let (from, to) = e.cross(first, last, s.top, s.w + 2, s.words, mut s.acc, mut s.marks)
+        s.left = std.num.min(s.left, from / 64)
+        s.right = std.num.max(s.right, to / 64 + 1)
+    }
+    s.sweep(k.x1.to_u32())
+}
+
+/// An edge from (x, y) down, and the part of it between `from` and `to`.
+@derive(Copy)
+struct Walk { x: f32, y: f32, slope: f32, sign: f32, from: f32, to: f32, left: f32, right: f32 }
+
+/// Walk down an edge over rows `first` to `last`, `top` being the first of
+/// `acc`. Returns the first and the
+/// last pixel marked.
+@inline(always) @overflow(wrap)
+fn Walk.cross(e: Walk, first: u64, last: u64, top: u64, row: u64, words: u64, mut acc: [f32], mut marks: [u64]) -> (u64, u64) {
+    let (least, most) = (std.u64.MAX, 0u64)
+    let t0 = e.from
+    let xa = less(more(e.x + (t0 - e.y) * e.slope, e.left), e.right)
+    for y in first..last {
+        let t1 = less(e.to, (y + 1).to_i64().to_f32())
+        let h = (t1 - t0) * e.sign
+        let xb = less(more(e.x + (t1 - e.y) * e.slope, e.left), e.right)
+        let l = less(xa, xb)
+        let r = more(xa, xb)
+        t0 = t1
+        xa = xb
+        let i = l.to_i32().to_u64()
+        let j = r.to_i32().to_u64()
+        let base = (y - top) * row
+        if i == j {
+            let part = h * (1.0 - ((l + r) * 0.5 - i.to_i64().to_f32()))
+            acc[base + i] = acc[base + i] + part
+            acc[base + i + 1] = acc[base + i + 1] + h - part
+        } else {
+            let per = h / (r - l)
+            for q in i..j + 1 {
+                let at = q.to_i64().to_f32()
+                let a = more(l, at)
+                let b = less(r, at + 1.0)
+                let g = per * (b - a)
+                let part = g * (1.0 - ((a + b) * 0.5 - at))
+                acc[base + q] = acc[base + q] + part
+                acc[base + q + 1] = acc[base + q + 1] + g - part
+            }
+        }
+        let word = (y - top) * words
+        if i / 64 == (j + 1) / 64 { marks[word + i / 64] |= (std.u64.MAX >> (62 - (j - i))) << (i % 64) }
+        else { for q in i..j + 2 { marks[word + q / 64] |= 1u64 << (q % 64) } }
+        least = std.num.min(least, i)
+        most = std.num.max(most, j + 1)
+    }
+    (least, most)
+}
+
+/// Sum what the edges left in `acc` into runs of equal cover, up to
+/// column `end`, and leave it zero.
+@overflow(wrap)
+priv fn Strip.sweep(mut s: Strip, end: u32) {
+    s.spans.clear()
+    for y in s.first..s.last {
+        let base = (y - s.top) * (s.w + 2)
+        let sum: f32 = 0.0
+        let cover: u32 = 0
+        let from: u32 = 0
+        for q in s.left..s.right {
+            let m = s.marks[(y - s.top) * s.words + q]
+            if m == 0 { continue }
+            s.marks[(y - s.top) * s.words + q] = 0
+            while m != 0 {
+                let x = q * 64 + m.trailing_zeros()
+                m &= m - 1
+                sum = sum + s.acc[base + x]
+                s.acc[base + x] = 0.0
+                let v = if sum < 0.0 { -sum } else { sum }
+                let now = (less(v, 1.0) * 256.0 + 0.5).to_u32()
+                if now == cover { continue }
+                let to = std.num.min(x.to_u32(), end)
+                if cover > 0 && from < to { s.spans.push(Span { y: y.to_u32(), from, to, cover }) }
+                from = x.to_u32()
+                cover = now
+            }
+        }
+        if cover > 0 && from < end { s.spans.push(Span { y: y.to_u32(), from, to: end, cover }) }
+    }
+    s.first = std.u64.MAX
+    s.last = 0
+    s.left = s.words
+    s.right = 0
+}
+
+/// Draw the faces of a solid within `k`. It has thousands, so most rows of one
+/// go down in a single step: an edge on the left, an edge on the right and
+/// even colour between.
+fn Strip.faces(mut s: Strip, all: [Face], tall: [(u16, u16)], k: Area, blend: Blend) {
+    let (y0, y1) = (k.y0.to_u16(), k.y1.to_u16())
+    for i in 0..all.len() { if tall[i].0 < y1 && tall[i].1 > y0 { s.face(all[i], k, blend) } }
+}
+
+@overflow(wrap)
+priv fn Strip.face(mut s: Strip, f: Face, k: Area, blend: Blend) {
+    let p = f.at
+    let x0 = less(less(p[0].0, p[1].0), less(p[2].0, p[3].0))
+    let x1 = more(more(p[0].0, p[1].0), more(p[2].0, p[3].0))
+    let (left, right) = (k.x0.to_f32(), k.x1.to_f32())
+    if x1 <= left || x0 >= right { return }
+    // From the first pixel a corner's row may reach.
+    let start = more(x0, left).to_u64()
+    if !f.plain || !(blend is .Over) || less(x1, right) - start.to_f32() > 60.0 {
+        s.edges([Edge { x0: p[0].0, y0: p[0].1, x1: p[1].0, y1: p[1].1 }, Edge { x0: p[1].0, y0: p[1].1, x1: p[2].0, y1: p[2].1 }, Edge { x0: p[2].0, y0: p[2].1, x1: p[3].0, y1: p[3].1 }, Edge { x0: p[3].0, y0: p[3].1, x1: p[0].0, y1: p[0].1 }], k)
+        s.paint(f.v, blend)
+        return
+    }
+    // The corners' heights in order.
+    let (a, b) = (less(p[0].1, p[1].1), more(p[0].1, p[1].1))
+    let (c, d) = (less(p[2].1, p[3].1), more(p[2].1, p[3].1))
+    let (e, g) = (more(a, c), less(b, d))
+    let ys = [less(a, c), less(e, g), more(e, g), more(b, d)]
+    let top = more(ys[0], k.y0.to_f32())
+    let bottom = less(ys[3], k.y1.to_f32())
+    if top >= bottom { return }
+    let v = f.v
+    let sides = [Side.of(p[0], p[1]), Side.of(p[1], p[2]), Side.of(p[2], p[3]), Side.of(p[3], p[0])]
+    let cover: [f32; 64] = [0.0; 64]
+    let y = top.to_u64()
+    while y.to_f32() < bottom {
+        // The rows that lie between two corners as a whole.
+        let next = ys[3]
+        for q in 0u64..3 { if ys[2 - q] > y.to_f32() { next = ys[2 - q] } }
+        let last = less(next, bottom).to_u64()
+        if y.to_f32() >= top && last > y {
+            if pair(sides, (y + last).to_f32() * 0.5) is .Some((a, b)) { for r in y..last { s.between(a, b, r, v, left, right) } }
+            y = last
+            continue
+        }
+        // One with a corner in it, part by part.
+        let (lo, hi) = (64u64, 0u64)
+        let end = less(bottom, (y + 1).to_f32())
+        let t = more(top, y.to_f32())
+        while t < end {
+            let to = end
+            for h in ys { if h > t && h < to { to = h } }
+            if pair(sides, (t + to) * 0.5) is .Some((a, b)) {
+                let (a0, a1) = (less(more(a.at(t), left), right), less(more(a.at(to), left), right))
+                let (b0, b1) = (less(more(b.at(t), left), right), less(more(b.at(to), left), right))
+                let (al, ar, bl, br) = (less(a0, a1), more(a0, a1), less(b0, b1), more(b0, b1))
+                let (g, h) = (al.to_i32().to_u64(), br.to_i32().to_u64())
+                lo = std.num.min(lo, g - start)
+                hi = std.num.max(hi, h + 1 - start)
+                for q in g..h + 1 { cover[(q - start) % 64] = cover[(q - start) % 64] + (past(al, ar, q) - past(bl, br, q)) * (to - t) }
+            }
+            t = to
+        }
+        for q in lo..std.num.min(hi, 64) {
+            if start + q < k.x1 { s.touch(y, start + q, v, cover[q]) }
+            cover[q] = 0.0
+        }
+        y += 1
+    }
+}
+
+/// One side of a shape: a point of it, how much further it is a row down, and
+/// the rows it crosses.
+@derive(Copy)
+struct Side { x: f32, y: f32, slope: f32, from: f32, to: f32 }
+
+@inline(always)
+fn Side.of(a: (f32, f32), b: (f32, f32)) -> Side {
+    Side { x: a.0, y: a.1, slope: if a.1 == b.1 { 0.0 } else { (b.0 - a.0) / (b.1 - a.1) }, from: less(a.1, b.1), to: more(a.1, b.1) }
+}
+
+@inline(always)
+fn Side.at(s: Side, y: f32) -> f32 { s.x + (y - s.y) * s.slope }
+
+/// The two sides that cross height `y`, the left one first.
+@inline(always)
+fn pair(s: [Side; 4], y: f32) -> Option<(Side, Side)> {
+    let (one, two) = (4u64, 4u64)
+    for q in 0u64..4 { if s[q].from < y && s[q].to >= y { if one == 4 { one = q } else { two = q } } }
+    if two == 4 { return .None }
+    if s[one].at(y) <= s[two].at(y) { .Some((s[one], s[two])) } else { .Some((s[two], s[one])) }
+}
+
+/// Fill row `y` between two sides that both cross all of it.
+@inline(always) @overflow(wrap)
+priv fn Strip.between(mut s: Strip, a: Side, b: Side, y: u64, v: u32, lo: f32, hi: f32) {
+    let (t0, t1) = (y.to_i64().to_f32(), (y + 1).to_i64().to_f32())
+    let (a0, a1) = (less(more(a.at(t0), lo), hi), less(more(a.at(t1), lo), hi))
+    let (b0, b1) = (less(more(b.at(t0), lo), hi), less(more(b.at(t1), lo), hi))
+    let (al, ar) = (less(a0, a1), more(a0, a1))
+    let (bl, br) = (less(b0, b1), more(b0, b1))
+    let i = al.to_i32().to_u64()
+    let h = br.to_i32().to_u64()
+    let end = std.num.min(h + 1, hi.to_u64())
+    if end <= i { return }
+    let row = (y - s.top) * s.pieces
+    for p in row + i / PIECE..row + (end - 1) / PIECE + 1 {
+        if s.idle(p) {
+            // Some of it is not wanted: pixel by pixel.
+            for q in i..end { s.touch(y, q, v, past(al, ar, q) - past(bl, br, q)) }
+            return
+        }
+        s.open(p)
+    }
+    let at = (y - s.top) * s.w
+    fill_between(mut s.px[at + i..at + end], i, al, ar, bl, br, v)
+}
+
+/// Lay a solid pixel value on a run that begins at column `i`, from an edge that
+/// goes from `al` to `ar` within the row to one from `bl` to `br`.
+@inline(always) @overflow(wrap)
+fn fill_between(mut px: [u32], i: u64, al: f32, ar: f32, bl: f32, br: f32, v: u32) {
+    // Even colour lies between the two sides' pixels.
+    let n = px.len()
+    let from = std.num.min(ar.to_i32().to_u64() + 1 - i, n)
+    let to = std.num.max(std.num.min(bl.to_i32().to_u64() - i, n), from)
+    for q in 0..from { px[q] = covered(px[q], v, past(al, ar, i + q) - past(bl, br, i + q)) }
+    for q in from..to { px[q] = v }
+    for q in to..n { px[q] = covered(px[q], v, 1.0 - past(bl, br, i + q)) }
+}
+
+/// A solid pixel laid on `p` as much as `cover` says.
+@inline(always) @overflow(wrap)
+fn covered(p: u32, v: u32, cover: f32) -> u32 {
+    let k = (cover * 256.0 + 0.5).to_i32()
+    if k <= 0 { p } else if k >= 256 { v } else { over(p, dim(v, k.to_u32())) }
+}
+
+/// How much of pixel `q` lies right of an edge that goes from `l` to `r`
+/// within its row.
+@inline(always) @overflow(wrap)
+fn past(l: f32, r: f32, q: u64) -> f32 {
+    let x = q.to_i64().to_f32()
+    if r <= x { return 1.0 }
+    if l >= x + 1.0 { return 0.0 }
+    if l >= x && r <= x + 1.0 { return x + 1.0 - (l + r) * 0.5 }
+    let part = 0.5 / (r - l)
+    let u = more(x - l, 0.0)
+    let w = x + 1.0 - l
+    let over = more(x + 1.0 - r, 0.0)
+    (w * w - u * u - over * over) * part
+}
+
+/// Lay a solid pixel on one, as much as `cover` says.
+@inline(always) @overflow(wrap)
+priv fn Strip.touch(mut s: Strip, y: u64, x: u64, v: u32, cover: f32) {
+    let i = (y - s.top) * s.pieces + x / PIECE
+    if s.idle(i) { return }
+    s.open(i)
+    let at = (y - s.top) * s.w + x
+    s.px[at] = covered(s.px[at], v, cover)
+}
+
+/// Colour the runs `sweep` found with one pixel value.
+@overflow(wrap)
+priv fn Strip.paint(mut s: Strip, v: u32, blend: Blend) {
+    let plain = blend is .Over
+    for k in 0..s.spans.len() {
+        let r = s.spans[k]
+        let (x, y) = (r.from.to_u64(), r.y.to_u64())
+        if plain && r.to == r.from + 1 {
+            // Most runs are one pixel of an edge.
+            let i = (y - s.top) * s.pieces + x / PIECE
+            if s.idle(i) { continue }
+            s.open(i)
+            let at = (y - s.top) * s.w + x
+            s.px[at] = over(s.px[at], if r.cover == 256 { v } else { dim(v, r.cover) })
+            continue
+        }
+        s.wash(y, x, r.to.to_u64(), if r.cover == 256 { v } else { dim(v, r.cover) }, blend)
+    }
+}
+
+/// The part of a run in pieces that are wanted, from the first to the last.
+@inline(always)
+fn Strip.trimmed(s: Strip, r: Span) -> (u64, u64) {
+    let (from, to, row) = (r.from.to_u64(), r.to.to_u64(), (r.y.to_u64() - s.top) * s.pieces)
+    while from < to && s.idle(row + from / PIECE) { from = (from / PIECE + 1) * PIECE }
+    while from < to && s.idle(row + (to - 1) / PIECE) { to = (to - 1) / PIECE * PIECE }
+    (from, to)
+}
+
+/// Lay the first pixels of `row` on row `y` from `from` to `to`.
+@overflow(wrap)
+priv fn Strip.lay_row(mut s: Strip, y: u64, from: u64, to: u64, cover: u32, blend: Blend) {
+    if cover < 256 { for i in 0..to - from { s.row[i] = dim(s.row[i], cover) } }
+    s.ready(y, from, to)
+    let at = (y - s.top) * s.w
+    lay(mut s.px[at + from..at + to], s.row[0..to - from], blend)
+}
+
+/// Colour the runs with a gradient.
+priv fn Strip.shade(mut s: Strip, g: Slope, back: Matrix, blend: Blend) {
+    for k in 0..s.spans.len() {
+        let r = s.spans[k]
+        let (from, to) = s.trimmed(r)
+        if from >= to { continue }
+        g.row(back.at(from.to_f32() + 0.5, r.y.to_f32() + 0.5), (back.a, back.b), from, r.y.to_u64(), to - from, mut s.row)
+        s.lay_row(r.y.to_u64(), from, to, r.cover, blend)
+    }
+}
+
+/// Fill a shape with the part of an image that lies there.
+fn Strip.picture(mut s: Strip, t: Take, o: Op, p: Placed, i: Image) {
+    if !s.shows(o.area) { return }
+    s.edges(t.edges[o.from..o.to], o.clip)
+    let solid = (o.alpha * 256.0 + 0.5).to_u32()
+    for k in 0..s.spans.len() {
+        let r = s.spans[k]
+        let (from, to) = s.trimmed(r)
+        if from >= to { continue }
+        i.line(p, r.y.to_u64(), from, to, mut s.row)
+        s.lay_row(r.y.to_u64(), from, to, r.cover * solid >> 8, o.blend)
+    }
+}
+
+/// The same with pixels already read, rows `wide` long, that begin at (x, y).
+@overflow(wrap)
+priv fn Strip.lay_read(mut s: Strip, px: [u32], at: u64, wide: u64, x: i64, y: i64, alpha: f32, blend: Blend) {
+    let solid = (alpha * 256.0 + 0.5).to_u32()
+    for k in 0..s.spans.len() {
+        let r = s.spans[k]
+        let (from, to) = s.trimmed(r)
+        if from >= to { continue }
+        let row = at + (r.y.to_i64() - y).to_u64() * wide + (from.to_i64() - x).to_u64()
+        let _ = std.slice.copy_from(mut s.row[0..to - from], px[row..row + to - from])
+        s.lay_row(r.y.to_u64(), from, to, r.cover * solid >> 8, blend)
+    }
+}
+
+// ---- Colour ----
+
+/// A colour as a pixel, `a` as solid.
+fn pack(c: Color, a: f32) -> u32 {
+    let k = std.f32.clamp(c.a * a, 0.0, 1.0)
+    (part(1.0, k) << 24) | (part(c.r, k) << 16) | (part(c.g, k) << 8) | part(c.b, k)
+}
+
+fn part(v: f32, k: f32) -> u32 { (std.f32.clamp(v, 0.0, 1.0) * k * 255.0 + 0.5).to_u32() }
+
+/// All four parts of a pixel times `k` / 256.
+@inline(always) @overflow(wrap)
+fn dim(p: u32, k: u32) -> u32 {
+    ((((p & 0xFF00FF) * k + 0x800080) >> 8) & 0xFF00FF) | ((((p >> 8) & 0xFF00FF) * k + 0x800080) & 0xFF00FF00)
+}
+
+/// `s` laid over `d`.
+@inline(always) @overflow(wrap)
+fn over(d: u32, s: u32) -> u32 {
+    let k = 255 - (s >> 24)
+    let rb = (d & 0xFF00FF) * k + 0x800080
+    let ag = ((d >> 8) & 0xFF00FF) * k + 0x800080
+    s + (((rb + ((rb >> 8) & 0xFF00FF)) >> 8) & 0xFF00FF) + ((ag + ((ag >> 8) & 0xFF00FF)) & 0xFF00FF00)
+}
+
+/// Two pixels added, each part stopping at 255.
+@inline(always) @overflow(wrap)
+fn add(d: u32, s: u32) -> u32 {
+    let rb = (d & 0xFF00FF) + (s & 0xFF00FF)
+    let ag = ((d >> 8) & 0xFF00FF) + ((s >> 8) & 0xFF00FF)
+    let x = rb & 0x1000100
+    let y = ag & 0x1000100
+    ((rb | (x - (x >> 8))) & 0xFF00FF) | (((ag | (y - (y >> 8))) & 0xFF00FF) << 8)
+}
+
+@inline @overflow(wrap)
+fn each(d: u32, s: u32, screen: bool) -> u32 {
+    let k = 255 - (s >> 24)
+    let out: u32 = 0
+    for i in 0u32..4 {
+        let sh = i * 8
+        let a = (d >> sh) & 255
+        let b = (s >> sh) & 255
+        let v = if screen || i == 3 { a + b - (a * b + 127) / 255 } else { (a * (b + k) + 127) / 255 }
+        out |= std.num.min(v, 255) << sh
+    }
+    out
+}
+
+/// Lay the pixels of `s` on `d`.
+@overflow(wrap)
+fn lay(mut d: [u32], s: [u32], blend: Blend) {
+    let n = std.num.min(d.len(), s.len())
+    match blend {
+        .Over => { for i in 0..n { d[i] = over(d[i], s[i]) } }
+        .Add => { for i in 0..n { d[i] = add(d[i], s[i]) } }
+        .Screen => { for i in 0..n { d[i] = each(d[i], s[i], true) } }
+        .Multiply => { for i in 0..n { d[i] = each(d[i], s[i], false) } }
+    }
+}
+
+/// Lay one pixel value on all of `d`.
+@overflow(wrap)
+fn lay_one(mut d: [u32], s: u32, blend: Blend) {
+    match blend {
+        .Over => {
+            if s >> 24 == 255 { for i in 0..d.len() { d[i] = s } }
+            else { for i in 0..d.len() { d[i] = over(d[i], s) } }
+        }
+        .Add => { for i in 0..d.len() { d[i] = add(d[i], s) } }
+        .Screen => { for i in 0..d.len() { d[i] = each(d[i], s, true) } }
+        .Multiply => { for i in 0..d.len() { d[i] = each(d[i], s, false) } }
+    }
+}
+
+/// Which pixel of an 8x8 tile rounds up first, so a gradient has no bands.
+const TILE: [u8; 64] = [
+    0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+    12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+    3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+    15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
+]
+
+/// One pixel laid on another.
+@overflow(wrap)
+fn met(d: u32, s: u32, blend: Blend) -> u32 {
+    match blend {
+        .Over => over(d, s)
+        .Add => add(d, s)
+        .Screen => each(d, s, true)
+        .Multiply => each(d, s, false)
+    }
+}
+
+/// A gradient, ready to be drawn: how far along it a point is comes from
+/// (gx, gy), or from its distance with `round`.
+@derive(Copy)
+struct Slope { a: Color, b: Color, alpha: f32, round: bool, x: f32, y: f32, gx: f32, gy: f32 }
+
+/// The `n` pixels of row `y` from `from` on. The first lies at `at` in the
+/// shape's coordinates, and each next one `by` further. A few more than `n`
+/// are written.
+@overflow(wrap)
+fn Slope.row(g: Slope, at: (f32, f32), by: (f32, f32), from: u64, y: u64, n: u64, mut out: [u32]) {
+    let eight: [f32; 8] = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    let step = std.simd.f32x8.from_array(eight)
+    let tile: [f32; 8] = [0.0; 8]
+    for i in 0u64..8 { tile[i] = (TILE[(y % 8) * 8 + (from + i) % 8].to_f32() * 4.0 + 2.0) / 256.0 }
+    let up = std.simd.f32x8.from_array(tile)
+    let i: u64 = 0
+    while i < n {
+        let d = step + all(i.to_f32())
+        let px = all(at.0 - g.x) + all(by.0) * d
+        let py = all(at.1 - g.y) + all(by.1) * d
+        let far = if g.round { std.simd.f32x8.sqrt(px * px + py * py) * all(g.gx) } else { px * all(g.gx) + py * all(g.gy) }
+        let t = std.simd.f32x8.clamp(far, 0.0, 1.0)
+        let solid = (all(g.a.a) + all(g.b.a - g.a.a) * t) * all(g.alpha * 255.0)
+        let r = std.simd.f32x8.to_u32((all(g.a.r) + all(g.b.r - g.a.r) * t) * solid + up)
+        let v = std.simd.f32x8.to_u32((all(g.a.g) + all(g.b.g - g.a.g) * t) * solid + up)
+        let b = std.simd.f32x8.to_u32((all(g.a.b) + all(g.b.b - g.a.b) * t) * solid + up)
+        let a = std.simd.f32x8.to_u32(solid + up)
+        std.simd.u32x8.store_slice((a << bits(24)) | (r << bits(16)) | (v << bits(8)) | b, mut out, i)
+        i += 8
+    }
+}

@@ -1,0 +1,469 @@
+/// From a story and its music to a film: how long each shot is, where in the
+/// track it plays, and where everything in it stands.
+namespace ovid_studio
+
+/// A shot, ready to be drawn. Beats are counted from the film's beginning.
+struct Scene {
+    kind: Kind
+    from: f32
+    long: f32
+    /// The ground, what is written on it, and what stands out.
+    back: u32
+    ink: u32
+    hot: u32
+    /// Beats from one word, item or change to the next.
+    step: f32
+    /// The groups of words that come one after another, and the line below.
+    says: Vec<Vec<Word>>
+    small: Vec<Word>
+    /// Code: its lines, their size and place, and the changes.
+    lines: Vec<str>
+    edits: Vec<Edit>
+    size: f32
+    /// In a tall frame a value stands under its name, this large; else 0.
+    big: f32
+    area: Area
+    /// The lines' values also draw a figure; how far it ever reaches.
+    figure: bool
+    reach: f32
+    from_to: (f32, f32)
+    unit: str
+    digits: u64
+    /// A part of a number stands behind a comma, as Russian writes it.
+    comma: bool
+    picture: Option<ovid.Image>
+    /// The shot after this one is the drop.
+    fuse: bool
+    /// A name whose O is the ring.
+    round: bool
+}
+
+struct Film {
+    w: f32
+    h: f32
+    /// One of 1080 parts of the shorter side.
+    u: f32
+    spec: ovid.Spec
+    scenes: Vec<Scene>
+    beats: ovid.Beats
+    /// Where the whole picture changes at once.
+    cuts: Vec<f32>
+    /// The beat of the drop, the one the drums stop on, and the last.
+    drop: f32
+    rest: f32
+    end: f32
+    /// The bursts of rings.
+    bursts: Vec<f32>
+    bold: ovid.Font
+    mono: ovid.Font
+    dark: u32
+    light: u32
+    accent: u32
+    skin: ovid.Skin
+    /// Where in the track the film begins, in seconds.
+    start: f32
+    /// Beats the film has more than its track.
+    over: f32
+    /// What a viewer might stumble over.
+    notes: Vec<str>
+}
+
+/// How many words come one after another in a shot.
+fn Shot.count(s: Shot, k: Kind) -> u64 {
+    match k {
+        .Words | .Wall => split_words(s.text).len()
+        .Slam | .List => s.items.len()
+        .Code => s.edits.len()
+        _ => 1
+    }
+}
+
+/// How long a shot is when its story does not say.
+fn own_length(k: Kind, n: u64, fuse: bool, talks: bool) -> f32 {
+    let c = n.to_f32()
+    match k {
+        .Words => if n > 7 { bars(c / 2.0 + 1.0) } else { bars(c + 1.0) }
+        .Slam => bars(c)
+        .Count => 4.0
+        .List => bars(c + 1.0)
+        .Image => if talks { 8.0 } else { 4.0 }
+        .Code => bars(c + if fuse { 2.0 } else { 0.0 })
+        .Ring | .Wall => 8.0
+        .Name => 6.0
+    }
+}
+
+/// The largest step at which `n` things come within `room` beats.
+fn step_for(n: u64, room: f32, most: f32) -> f32 {
+    let step = most
+    while step > 0.125 && (std.num.max(n, 1) - 1).to_f32() * step > room { step = step / 2.0 }
+    step
+}
+
+/// Make the film. `music` is the whole track and `heard` its beat; `pictures`
+/// has one place for each shot.
+fn plan(s: Story, music: Option<(ovid.Mix, ovid.Beats)>, move pictures: Vec<Option<ovid.Image>>) -> Film fails { Wrong } {
+    let (w, h) = size_of(s.size, s.resolution)?
+    let (fw, fh) = (w.to_f32(), h.to_f32())
+    let u = std.f32.min(fw, fh) / 1080.0
+    if s.shots.is_empty() { fail Wrong { why: "a film needs at least one shot" } }
+    if s.shots.len() > 40 { fail Wrong { why: "a film has at most 40 shots" } }
+    let .Some(bold) = ovid.Font.parse(from_base64(BOLD)) else { fail Wrong { why: "the font is broken" } }
+    let .Some(mono) = ovid.Font.parse(from_base64(MONO)) else { fail Wrong { why: "the font is broken" } }
+    let (dark, light, accent) = (color_of(s.colors.dark)?, color_of(s.colors.light)?, color_of(s.colors.accent)?)
+    let notes = Vec.new<str>()
+    if contrast(dark, light) < 7.0 { notes.push("colors: dark and light are too close, words will be hard to read") }
+    if contrast(dark, accent) < 3.0 { notes.push("colors: the accent hardly stands out from the dark ground") }
+
+    // The drop: the shot that is marked, or the second.
+    let drop_at: u64 = if s.shots.len() > 2 { 1 } else { 0 }
+    for i in 0..s.shots.len() { if s.shots[i].drop { drop_at = i; break } }
+
+    let beat = 60.0 / (match music { .Some((_, b)) => b.bpm, .None => s.bpm })
+    let scenes = Vec.new<Scene>()
+    let cuts = Vec.new<f32>()
+    let bursts = Vec.new<f32>()
+    let at: f32 = 0.0
+    let drop: f32 = 0.0
+    for i in 0..s.shots.len() {
+        let shot = s.shots[i]
+        let k = kind_of(shot.kind)?
+        let n = shot.count(k)
+        let name = "shot ${i + 1} (${shot.kind})"
+        if k == Kind.Words && n == 0 { fail Wrong { why: "${name} needs a \"text\"" } }
+        if k == Kind.Name && split_words(shot.text).is_empty() { fail Wrong { why: "${name} needs a \"text\", the name itself" } }
+        if (k == Kind.Slam || k == Kind.List || k == Kind.Code) && shot.items.is_empty() { fail Wrong { why: "${name} needs \"items\"" } }
+        if k == Kind.Image && pictures[i].is_none() { fail Wrong { why: "${name} needs an \"image\"" } }
+        if k == Kind.List && n > 7 || k == Kind.Code && shot.items.len() > 8 { fail Wrong { why: "${name} has too many items to be read: 7 in a list, 8 lines of code" } }
+        if k == Kind.Wall && i == 0 { fail Wrong { why: "${name} shows the shots before it, so it cannot be the first" } }
+        for e in shot.edits { if e.line >= shot.items.len() { fail Wrong { why: "${name}: an edit names line ${e.line}, the lines are 0 to ${shot.items.len() - 1}" } } }
+        if shot.beats < 0.0 || shot.beats > 64.0 { fail Wrong { why: "${name}: beats go from 1 to 64" } }
+        let fuse = i + 1 == drop_at
+        let talks = shot.text.len() > 0
+        // What a viewer needs: letters to read, and the time to do it.
+        let read = split_words(shot.text).len() + split_words(shot.small).len() + if k == Kind.List { split_words(join(shot.items)).len() } else { 0 }
+        let want = if read > 0 { 0.5 + 0.3 * read.to_f32() } else { 0.0 }
+        let own = own_length(k, n, fuse, talks)
+        let long = if shot.beats > 0.0 { std.f32.max(shot.beats, 1.0) } else if want > own * beat { bars(want / beat) } else { own }
+        if i == drop_at { drop = at }
+
+        let ground = if shot.ground != "" { shot.ground.clone() } else if i == drop_at && (k == Kind.Slam || k == Kind.Words || k == Kind.Count) { "accent" } else if k == Kind.Name { "light" } else { "dark" }
+        let (back, ink, hot) = if ground == "dark" { (dark, light, accent) } else if ground == "light" { (light, dark, accent) } else if ground == "accent" {
+            if contrast(accent, dark) >= contrast(accent, light) { (accent, dark, light) } else { (accent, light, dark) }
+        } else { fail Wrong { why: "${name}: the ground is \"dark\", \"light\" or \"accent\"" } }
+
+        // Phones lay their buttons over the top and the bottom of a tall film.
+        let area = if fh > fw * 1.5 { Area { x: 80.0 * u, y: 230.0 * u, w: fw - 160.0 * u, h: fh - 570.0 * u } } else { Area { x: fw * 0.06, y: fh * 0.09, w: fw * 0.88, h: fh * 0.82 } }
+        let tall = fh > fw
+        let says = Vec.new<Vec<Word>>()
+        let small = Vec.new<Word>()
+        let size: f32 = 0.0
+        let big: f32 = 0.0
+        let body = area
+        let step: f32 = 1.0
+        let round = false
+        match k {
+            .Words => {
+                if shot.small != "" {
+                    body.h = area.h * 0.8
+                    small = set(bold, shot.small, Area { x: area.x, y: area.y + area.h * 0.84, w: area.w, h: area.h * 0.16 }, (if tall { 104.0 } else { 76.0f32 }) * u, true)
+                }
+                says.push(if tall { poster(bold, shot.text, body, 620.0 * u) } else { set(bold, shot.text, body, 430.0 * u, true) })
+                step = step_for(n, long * 0.72, 1.0)
+            }
+            .Slam => {
+                for t in shot.items { says.push(set(bold, t, Area { x: area.x, y: fh * 0.2, w: area.w, h: fh * 0.6 }, 760.0 * u, true)) }
+                step = step_for(n + 1, long, 4.0)
+            }
+            .Count => {
+                if talks {
+                    body.h = area.h * 0.72
+                    small = set(bold, shot.text, Area { x: area.x, y: area.y + area.h * 0.74, w: area.w, h: area.h * 0.22 }, (if tall { 170.0 } else { 110.0f32 }) * u, true)
+                }
+                let a = digits_of(shot.from, shot.digits)
+                let b = digits_of(shot.to, shot.digits)
+                let widest = std.f32.max(cells(bold, a), cells(bold, b)) + if shot.unit == "" { 0.0 } else { 0.08 + bold.width(shot.unit, 0.42, TIGHT) }
+                size = std.f32.min(std.f32.min(area.w / widest, body.h / CAPS), 760.0 * u)
+            }
+            .List => {
+                let row = std.f32.min(area.h / n.to_f32(), (if tall { 420.0 } else { 330.0f32 }) * u)
+                size = row * 0.62
+                for t in shot.items { size = std.f32.min(size, (area.w - row * 0.5) / bold.width(t.replace("*", ""), 1.0, TIGHT)) }
+                let top = area.y + (area.h - row * n.to_f32()) / 2.0
+                body = Area { x: area.x, y: top, w: area.w, h: row }
+                for j in 0..n {
+                    let t = shot.items[j].replace("*", "")
+                    let word = Word { text: t, x: area.x + row * 0.36, y: top + row * (j.to_f32() + 0.5) + CAPS * size / 2.0, size, wide: bold.width(t, size, TIGHT), hot: false }
+                    let one = Vec.new<Word>()
+                    one.push(word)
+                    says.push(one)
+                }
+                step = step_for(n, long * 0.75, 1.0)
+            }
+            .Image => {
+                if talks {
+                    let (words, rest) = if tall {
+                        let (cw, ch) = window_of(pictures[i], area.w, area.h * 0.66)
+                        let high = area.h - ch - 120.0 * u
+                        (Area { x: area.x, y: area.y, w: area.w, h: high }, Area { x: area.x + (area.w - cw) / 2.0, y: area.y + area.h - ch, w: cw, h: ch })
+                    } else {
+                        (Area { x: area.x, y: area.y, w: area.w * 0.4, h: area.h }, Area { x: area.x + area.w * 0.46, y: area.y, w: area.w * 0.54, h: area.h })
+                    }
+                    says.push(if tall { poster(bold, shot.text, words, 420.0 * u) } else { set(bold, shot.text, words, 250.0 * u, false) })
+                    body = rest
+                    step = step_for(split_words(shot.text).len(), long * 0.4, 1.0)
+                }
+            }
+            .Code => {
+                let chars: u64 = 1
+                for l in shot.items { chars = std.num.max(chars, letters_in(l)) }
+                for e in shot.edits {
+                    let (head, _) = parts_of(shot.items[e.line])
+                    chars = std.num.max(chars, letters_in(head) + letters_in(e.to))
+                }
+                if shot.figure == "petals" { body = if tall { Area { x: area.x, y: area.y, w: area.w, h: area.h * 0.36 } } else { Area { x: area.x, y: area.y, w: fw * 0.42, h: area.h } } }
+                else if shot.figure != "" { fail Wrong { why: "${name}: the only figure is \"petals\"" } }
+                size = std.f32.min(std.f32.min(body.w / (chars.to_f32() * mono.width("0", 1.0, 0.0)), body.h / (shot.items.len().to_f32() * 1.36)), (if shot.figure == "" { 170.0 } else { 120.0f32 }) * u)
+                // Alone, the code stands in the middle.
+                if shot.figure == "" { body.x = (fw - chars.to_f32() * mono.width("0", size, 0.0)) / 2.0 }
+                if tall && shot.figure == "" {
+                    let (a, b) = stacked(shot, body, mono.width("0", 1.0, 0.0), u)
+                    if b > 0.0 { size = a; big = b; body.x = area.x }
+                }
+                step = step_for(n, long - if fuse { 3.0 } else { 1.0 }, if fuse { 1.0 } else { 2.0 })
+            }
+            .Wall => {
+                if talks { let mid = Area { x: area.x, y: fh * 0.22, w: area.w, h: fh * 0.52 }; says.push(if tall { poster(bold, shot.text, mid, 560.0 * u) } else { set(bold, shot.text, mid, 330.0 * u, true) }) }
+                step = step_for(n, 3.0, 1.0)
+            }
+            .Name => {
+                let t = shot.text.replace("*", "")
+                // A Latin O takes one byte, a Cyrillic one two.
+                let o: u64 = if t.starts_with("O") { 1 } else if t.starts_with("О") { 2 } else { 0 }
+                round = o > 0 && t.count(" ") == 0 && letters_in(t) > 1
+                let rest = if round { "${t[o..]}" } else { t.clone() }
+                let word = bold.width(rest, 1.0, TIGHT)
+                size = std.f32.min(area.w / (word + if round { 0.896 } else { 0.0 }), 560.0 * u)
+                let x = (fw - (word + if round { 0.896 } else { 0.0 }) * size) / 2.0
+                let base = fh * 0.5 + size * 0.18
+                if t.count(" ") > 0 { says.push(set(bold, t, Area { x: area.x, y: fh * 0.22, w: area.w, h: fh * 0.42 }, 420.0 * u, true)) }
+                else {
+                    let one = Vec.new<Word>()
+                    one.push(Word { text: "$rest", x: x + if round { 0.896 * size } else { 0.0 }, y: base, size, wide: word * size, hot: false })
+                    says.push(one)
+                }
+                let low: f32 = 0.0
+                for w in says[0] { low = std.f32.max(low, w.y) }
+                // On one line, if that leaves it large enough.
+                let most = (if tall { 116.0 } else { 96.0f32 }) * u
+                let one = std.f32.min(area.w / std.f32.max(bold.width(shot.small.replace("*", ""), 1.0, TIGHT), 0.1), most)
+                let line = one >= 74.0 * u
+                small = set(bold, shot.small, Area { x: area.x, y: low + 90.0 * u, w: area.w, h: if line { one * 1.01 } else { 230.0 * u } }, if line { one } else { most }, true)
+            }
+            .Ring => { bursts.push(at + (long / 2.0).floor()) }
+        }
+
+        let seconds = long * beat
+        if seconds < want { notes.push("${name}: ${read} words need ${tenth(want)} s, it lasts ${tenth(seconds)} s: give it more beats or fewer words") }
+        let least: f32 = 1.0e6
+        for g in says { for w in g { least = std.f32.min(least, w.size) } }
+        if least < 64.0 * u { notes.push("${name}: the words come out only ${least.to_u64()} pixels large: use fewer") }
+        if k == Kind.Code && size < 38.0 * u { notes.push("${name}: the code comes out only ${size.to_u64()} pixels large: use shorter lines") }
+        let all = "${shot.text}${shot.small}${shot.unit}${join(shot.items)}"
+        for c in all.chars() { if c > 32 && bold.face.glyph_id(c) == 0 { notes.push("${name}: the font has no letter \"${std.text.from_scalar(c)}\""); break } }
+
+        cuts.push(at)
+        if fuse && long > 1.0 { cuts.push(at + long - 0.25) }
+        if k == Kind.Slam { for j in 1..n { cuts.push(at + j.to_f32() * step) } }
+        scenes.push(Scene {
+            kind: k, from: at, long, back, ink, hot, step, says, small, lines: shot.items.clone(), edits: shot.edits.clone(), size, big, area: body
+            figure: shot.figure == "petals", reach: reach_of(shot), from_to: (shot.from, shot.to), unit: shot.unit.clone(), digits: shot.digits, comma: is_russian("${shot.text}${shot.unit}")
+            picture: std.mem.replace(mut pictures[i], .None), fuse, round
+        })
+        at = at + long
+    }
+
+    // The place in the track: the film's drop on the strongest drop that has
+    // enough music before it.
+    if s.bpm < 60.0 || s.bpm > 200.0 { fail Wrong { why: "bpm goes from 60 to 200" } }
+    let start: f32 = 0.0
+    let over: f32 = 0.0
+    let beats = ovid.Beats { bpm: s.bpm, first: 0.0, low: Vec.new<ovid.Hit>(), high: Vec.new<ovid.Hit>() }
+    if music is .Some((mix, heard)) {
+        let whole = mix.left.len().to_f32() / mix.rate.to_f32()
+        if s.start >= 0.0 {
+            // On the nearest beat, so the film keeps to the music.
+            start = std.f32.max(heard.when(heard.count(s.start).round()), 0.0)
+        } else {
+            start = std.f32.max(heard.first, 0.0)
+            let found = false
+            // First a drop with room for the whole film, then any that has
+            // enough before it.
+            for room in [at * beat, 0.0] {
+                for d in mix.drops(heard) {
+                    let from = heard.when(d.at - drop)
+                    if found || from < -0.03 || from + room > whole + 3.0 * beat { continue }
+                    start = std.f32.max(from, 0.0)
+                    found = true
+                }
+            }
+            if !found { notes.push("music: no drop in the track has ${drop.to_u64()} beats before it, so the film starts at the first bar: put fewer beats before the shot with the drop") }
+        }
+        let has = std.f32.max((whole - start) / beat, 0.0).round()
+        if at > has + 3.0 {
+            over = at - has
+            let longest: u64 = 0
+            for i in 0..scenes.len() { if scenes[i].long > scenes[longest].long { longest = i } }
+            notes.push("music: the film is ${at.to_u64()} beats long and the track has ${has.to_u64()} from its place on: take off ${(at - has).to_u64()} or more. The longest is shot ${longest + 1} (${s.shots[longest].kind}) with ${scenes[longest].long.to_u64()} beats")
+        }
+        beats = heard.part(start, at * beat)
+        beats.first = 0.0
+    }
+    let length = at * 60.0 / beats.bpm
+    if length > 90.0 { fail Wrong { why: "the film would last ${length.to_u64()} s; the longest is 90" } }
+    if s.quality < 10 || s.quality > 40 { fail Wrong { why: "quality goes from 10, the best, to 40; 21 is usual" } }
+    let main = ovid.hex(accent)
+    Film {
+        w: fw, h: fh, u
+        spec: ovid.Spec { w, h, length, quality: s.quality.to_i32(), moments: 17 }
+        scenes, beats, cuts, drop, rest: at - 2.0, end: at, bursts, bold, mono, dark, light, accent
+        skin: ovid.Skin { dark: packed(main.mix(ovid.hex(0x000000), 0.86)), main: accent, edge: packed(main.mix(ovid.hex(0xFFFFFF), 0.6)), glint: packed(main.mix(ovid.hex(0xFFFFFF), 0.92)) }
+        start, over, notes
+    }
+}
+
+/// How large the card of a picture is when it may take `w` by `h`: a wide or a
+/// high picture is not shrunk to a strip, the card is a window onto at least
+/// three fifths of it, and the camera goes over the rest.
+fn window_of(p: Option<ovid.Image>, w: f32, h: f32) -> (f32, f32) {
+    let .Some(i) = p else { return (w, h) }
+    let form = i.h.to_f32() / i.w.to_f32()
+    if form * w <= h { (w, std.f32.min(form * w / 0.6, h)) } else { (std.f32.min(h / form / 0.6, w), h) }
+}
+
+/// Code for a tall frame: every value under its name, as large as fits. The
+/// sizes of the names and of the values, or 0 when no line has a value.
+fn stacked(s: Shot, a: Area, cell: f32, u: f32) -> (f32, f32) {
+    let (names, values) = (1u64, 0u64)
+    for l in s.items { let (head, value) = parts_of(l); names = std.num.max(names, letters_in(head)); values = std.num.max(values, letters_in(value)) }
+    for e in s.edits { values = std.num.max(values, letters_in(e.to)) }
+    if values == 0 { return (0.0, 0.0) }
+    let size = std.f32.min(a.w / (names.to_f32() * cell), 104.0 * u)
+    let big = std.f32.min(std.f32.min(a.w / (values.to_f32() * cell + 0.28), 330.0 * u), size * 3.4)
+    let high: f32 = 0.0
+    for l in s.items { let (_, value) = parts_of(l); high = high + if value == "" { size * 1.36 } else { size * NAME_GAP + big * VALUE_GAP } }
+    let k = std.f32.min(a.h / high, 1.0)
+    (size * k, big * k)
+}
+
+/// How far a value stands under its name, and the next name under it.
+const NAME_GAP: f32 = 1.15
+const VALUE_GAP: f32 = 1.36
+
+/// Where line `i` of a shot of code stands: the baseline of its name, and the
+/// pen and the size of its value.
+fn Scene.place(s: Scene, cell: f32, i: u64) -> (f32, f32, f32, f32) {
+    let (head, _) = parts_of(s.lines[i])
+    if s.big == 0.0 {
+        let gap = s.size * 1.36
+        let y = s.area.y + (s.area.h - gap * s.lines.len().to_f32()) / 2.0 + gap * (0.72 + i.to_f32())
+        return (y, s.area.x + cell * s.size * letters_in(head).to_f32(), y, s.size)
+    }
+    let (above, all) = (0.0f32, 0.0f32)
+    for j in 0..s.lines.len() {
+        let (_, value) = parts_of(s.lines[j])
+        let high = if value == "" { s.size * 1.36 } else { s.size * NAME_GAP + s.big * VALUE_GAP }
+        if j < i { above = above + high }
+        all = all + high
+    }
+    let y = s.area.y + (s.area.h - all) / 2.0 + above + s.size * 0.8
+    (y, s.area.x + s.big * 0.14, y - s.size * 0.8 + s.size * NAME_GAP + s.big * 0.92, s.big)
+}
+
+/// How far from its middle the figure of a shot ever comes: the largest `size`
+/// and the largest `far` its lines have.
+fn reach_of(s: Shot) -> f32 {
+    let (big, far) = (0.0f32, 0.0f32)
+    for i in 0..s.items.len() {
+        let (_, first) = parts_of(s.items[i])
+        let most = number_in(first)
+        for e in s.edits { if e.line == i { most = std.f32.max(most, number_in(e.to)) } }
+        if s.items[i].contains("size") { big = most } else if s.items[i].contains("far") { far = most }
+    }
+    std.f32.max(big + far, 1.0)
+}
+
+fn packed(c: ovid.Color) -> u32 {
+    ((c.r * 255.0 + 0.5).to_u32() << 16) | ((c.g * 255.0 + 0.5).to_u32() << 8) | (c.b * 255.0 + 0.5).to_u32()
+}
+
+fn join(items: [str]) -> str {
+    let out = ""
+    for i in items { out.push(i); out.push(" ") }
+    out
+}
+
+fn letters_in(s: str) -> u64 {
+    let n: u64 = 0
+    for _c in s.chars() { n += 1 }
+    n
+}
+
+/// A line of code before and after its last "= ".
+fn parts_of(line: str) -> (str, str) {
+    match try line.rfind("= ") {
+        .Ok(at) => ("${line[..at + 2]}", "${line[at + 2..]}")
+        .Err(_) => (line.clone(), "")
+    }
+}
+
+/// 1.5 as "1.5".
+fn is_russian(s: str) -> bool { for c in s.chars() { if c >= 0x400 && c < 0x530 { return true } }; false }
+
+fn tenth(v: f32) -> str { digits_of(v, 1) }
+
+/// A number with `n` places after the point and its thousands apart.
+fn digits_of(v: f32, n: u64) -> str {
+    let more: u64 = 1
+    for _i in 0..std.num.min(n, 4) { more = more * 10 }
+    let all = (std.f32.abs(v).to_f64() * more.to_f64() + 0.5).to_u64()
+    let whole = "${all / more}"
+    let out = if v < 0.0 && all > 0 { "-" } else { "" }
+    for i in 0..whole.len() {
+        if i > 0 && (whole.len() - i) % 3 == 0 && whole.len() > 4 { out.push(" ") }
+        out.push(whole[i..i + 1])
+    }
+    if more > 1 {
+        let part = "${all % more + more}"
+        out.push(".")
+        out.push(part[1..])
+    }
+    out
+}
+
+/// How wide a number is when all its digits take as much room as a 0.
+fn cells(f: ovid.Font, s: str) -> f32 {
+    let x: f32 = 0.0
+    for c in s.chars() { x = x + cell(f, c) }
+    x
+}
+
+fn cell(f: ovid.Font, c: u32) -> f32 {
+    if c >= 48 && c <= 57 { f.width("0", 1.0, 0.0) - 0.02 } else if c == 32 { 0.18 } else { f.width(std.text.from_scalar(c), 1.0, 0.0) }
+}
+
+test "a story longer than its track says what to shorten" {
+    let s = std.json.decode<Story>("{\"shots\":[{\"kind\":\"ring\"},{\"kind\":\"ring\",\"beats\":16}]}")?
+    let m = ovid.Mix.new(6.0)
+    let b = ovid.Beats { bpm: 120.0, first: 0.0, low: Vec.new(), high: Vec.new() }
+    let p = Vec.new<Option<ovid.Image>>()
+    p.push(.None)
+    p.push(.None)
+    let f = plan(s, .Some((m, b)), move p)?
+    // No drop in silence, and too long for it.
+    assert f.end == 24.0 && f.notes.len() == 2 && f.notes[1].contains("take off 12") && f.notes[1].contains("shot 2 (ring) with 16")
+}
+
+test "numbers are written as people write them" {
+    assert digits_of(1234567.0, 0) == "1 234 567" && digits_of(61.0, 0) == "61" && digits_of(-2.25, 1) == "-2.3" && digits_of(2.05, 2) == "2.05"
+}

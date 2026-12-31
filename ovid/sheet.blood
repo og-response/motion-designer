@@ -1,0 +1,675 @@
+/// A frame as a list of words, for a graphics card to draw: every moment of it
+/// as shapes, and its finish. What is written here `chip` reads there.
+namespace ovid
+
+// ---- The first words ----
+
+pub const WIDTH: u32 = 0
+pub const HEIGHT: u32 = 1
+/// How many moments there are, in the order a blur asks for them, and where
+/// their lists of ops are: for each, the place of a list and its length. A list
+/// has the place of each op, and what stands still is in all of them.
+pub const TIMES: u32 = 2
+pub const TAKES: u32 = 3
+/// Where the needs of the tiles are, four to a word: in how many parts the time
+/// must be at least, or 0 where nothing changes.
+pub const NEEDS: u32 = 4
+/// Pixels to a side of a tile.
+pub const SIDE: u32 = 16
+/// The finish. The numbers mean what they do in `Look`; `BURN` has the flash
+/// in it.
+pub const GLOW: u32 = 8
+pub const REACH: u32 = 9
+pub const SPLIT: u32 = 10
+pub const FLASH: u32 = 11
+pub const BURN: u32 = 12
+pub const SHADE: u32 = 15
+pub const GRAIN: u32 = 16
+/// Whether slow changes are rounded up and down by turns.
+pub const EVEN: u32 = 17
+/// For every row, how far it slips to the right and where its grain begins.
+pub const ROWS: u32 = 18
+/// Where the card keeps the noise that grain is made of: an address, its low
+/// half first.
+pub const NOISE: u32 = 20
+/// The frame's number.
+pub const NUMBER: u32 = 22
+const HEAD: u64 = 32
+
+// ---- An op ----
+
+pub const OP: u32 = 32
+pub const KIND: u32 = 0
+pub const AREA: u32 = 1
+pub const LAID: u32 = 5
+/// Its edges, or faces: where they are and how many.
+pub const FROM: u32 = 6
+/// Without any it is all of its area.
+pub const MANY: u32 = 7
+/// Its edges in groups, each a shape of its own that a pixel right of it need
+/// not look at. No groups if there are few edges.
+pub const GROUPS: u32 = 8
+pub const GROUPED: u32 = 9
+pub const VALUE: u32 = 10
+pub const SOLID: u32 = 11
+pub const ALPHA: u32 = 12
+/// The rest differs by kind.
+pub const MORE: u32 = 13
+pub const BACK: u32 = 26
+
+pub const CLEAR: u32 = 0
+pub const FLAT: u32 = 1
+pub const SLOPE: u32 = 2
+pub const FACES: u32 = 3
+pub const SHOWN: u32 = 4
+pub const READ: u32 = 5
+pub const PUSH: u32 = 6
+pub const POP: u32 = 7
+pub const SOFT: u32 = 8
+
+/// An edge is where it starts, how far down it goes, and how much further
+/// right it is with every row.
+pub const EDGE: u32 = 4
+pub const FACE: u32 = 10
+pub const GROUP: u32 = 6
+/// The most edges looked at without groups.
+const FEW: u64 = 256
+
+/// The words of a frame, `used` of them; the rest is room.
+pub struct Sheet {
+    words: Vec<u32>
+    used: u64
+    /// Which image each address is of, and at what word it is. It counts from
+    /// the image's first pixel until `settle`.
+    shown: Vec<(u64, u64)>
+    /// Images that come with it.
+    fresh: Vec<Image>
+    /// For each op of the first moment, while the others are written: its place
+    /// or 0, whether another moment has it otherwise, and all it ever covers.
+    first: Vec<(u32, bool, Area)>
+}
+
+pub fn Sheet.new() -> Sheet { Sheet { words: Vec.new<u32>(), used: 0, shown: Vec.new<(u64, u64)>(), fresh: Vec.new<Image>(), first: Vec.new<(u32, bool, Area)>() } }
+
+/// Put in where the card keeps the noise, and by `book` each image.
+fn Sheet.settle(mut s: Sheet, noise: u64, book: [(u64, u64)]) {
+    s.set_address(NOISE.to_u64(), noise)
+    for k in 0..s.shown.len() {
+        let (id, at) = s.shown[k]
+        for (i, place) in book { if i == id { s.set_address(at, place + s.words[at].to_u64()) } }
+    }
+}
+
+fn Sheet.set_address(mut s: Sheet, at: u64, v: u64) {
+    s.words[at] = (v & 0xFFFFFFFF).to_u32()
+    s.words[at + 1] = (v >> 32).to_u32()
+}
+
+/// Room for `n` more words, with whatever was there, and where it begins.
+fn Sheet.room(mut s: Sheet, n: u64) -> u64 {
+    let at = s.used
+    s.used += n
+    if s.used > s.words.len() {
+        let more = Vec.filled<u32>(std.num.max(s.used - s.words.len(), s.words.len()), 0u32)
+        s.words.append_copy(more)
+    }
+    at
+}
+
+/// The same with nothing in it.
+fn Sheet.clean(mut s: Sheet, n: u64) -> u64 {
+    let at = s.room(n)
+    std.slice.fill(mut s.words[at..at + n], 0u32)
+    at
+}
+
+/// Whether there is light to gather.
+pub fn Sheet.shines(s: Sheet) -> bool { std.f32.from_bits(s.words[GLOW.to_u64()]) > 0.0 }
+
+fn Sheet.push(mut s: Sheet, v: u32) { let at = s.room(1); s.words[at] = v }
+
+fn Sheet.put_all(mut s: Sheet, v: [f32]) { let at = s.room(v.len()); put_bits(v, mut s.words[at..at + v.len()]) }
+
+@overflow(wrap)
+fn put_bits(v: [f32], mut out: [u32]) { for i in 0..std.num.min(v.len(), out.len()) { out[i] = v[i].to_bits() } }
+
+@overflow(wrap)
+fn put_edges(all: [Edge], mut out: [u32]) {
+    for i in 0..std.num.min(all.len(), out.len() / 4) {
+        let e = all[i]
+        out[i * 4] = e.x0.to_bits()
+        out[i * 4 + 1] = e.y0.to_bits()
+        out[i * 4 + 2] = e.y1.to_bits()
+        out[i * 4 + 3] = ((e.x1 - e.x0) / (e.y1 - e.y0)).to_bits()
+    }
+}
+
+@overflow(wrap)
+fn put_faces(all: [Face], mut out: [u32]) {
+    let n = FACE.to_u64()
+    for i in 0..std.num.min(all.len(), out.len() / n) {
+        let f = all[i]
+        for q in 0u64..4 { out[i * n + q * 2] = f.at[q].0.to_bits(); out[i * n + q * 2 + 1] = f.at[q].1.to_bits() }
+        out[i * n + 8] = f.v
+    }
+}
+
+/// The edges `from` to `to` of a take in groups of whole shapes. Returns where
+/// the list is and how many are in it.
+fn put_groups(t: Take, from: u64, to: u64, mut out: Sheet) -> (u32, u32) {
+    let at = out.used
+    let (n, k) = (0u32, 0u64)
+    // The first shape that ends behind `from`.
+    let (lo, hi) = (0u64, t.ends.len())
+    while lo < hi { let m = (lo + hi) / 2; if t.ends[m].to_u64() <= from { lo = m + 1 } else { hi = m } }
+    k = lo
+    let start = from
+    while start < to {
+        let end = to
+        while k < t.ends.len() {
+            let e = t.ends[k].to_u64()
+            k += 1
+            if e >= start + 24 || e >= to { end = std.num.min(e, to); break }
+        }
+        let (x0, y0, x1, y1) = (1.0e9f32, 1.0e9f32, -1.0e9f32, -1.0e9f32)
+        for e in t.edges[start..end] {
+            x0 = less(x0, less(e.x0, e.x1))
+            x1 = more(x1, more(e.x0, e.x1))
+            y0 = less(y0, less(e.y0, e.y1))
+            y1 = more(y1, more(e.y0, e.y1))
+        }
+        out.put_all([x0, y0, x1, y1])
+        out.push((start - from).to_u32())
+        out.push((end - start).to_u32())
+        n += 1
+        start = end
+    }
+    (at.to_u32(), n)
+}
+
+fn Blend.word(b: Blend) -> u32 { match b { .Over => 0, .Add => 1, .Screen => 2, .Multiply => 3 } }
+
+/// Write a take, and if it is a later one only what is not as in the first.
+/// Returns where the list of its ops is and how many there are.
+/// `pairs` says for each of its ops which of the first take's it is.
+fn Take.write(t: Take, first: Take, pairs: [u64], later: bool, mut out: Sheet) -> (u32, u32) {
+    let places = Vec.with_capacity<u32>(t.ops.len())
+    // What a layer holds is seen no further than the layer itself.
+    let within = Vec.new<Area>()
+    let i: u64 = 0
+    while i < t.ops.len() {
+        let o = t.ops[i]
+        let area = o.area
+        if o.what is .Pop { .. } { let _ = within.pop() ?? area }
+        if !within.is_empty() { area = area.meet(within[within.len() - 1]) }
+        if area.empty() {
+            let next = if o.what is .Push { end } { end + 1 } else { i + 1 }
+            for k in i..next { out.note(later, pairs[k], 0, Area.none()) }
+            i = next
+            continue
+        }
+        let to = out.clean(OP.to_u64())
+        o.write(t, area, mut out.words[to..to + OP.to_u64()])
+        // Nothing to see of its edges: it can do without them, but not without
+        // what it shows.
+        let all = o.covers(t, area)
+        if all { out.words[to + MANY.to_u64()] = 0 }
+        let place = to.to_u32()
+        let j = pairs[i]
+        if later && j != ALONE && out.first[j].0 != 0 && out.alike(out.first[j].0.to_u64(), to) && same_shape(t, o, first, first.ops[j], all) {
+            out.used = to
+            place = out.first[j].0
+        }
+        if place.to_u64() == to { o.write_shape(t, to, all, mut out) }
+        if !later || place.to_u64() == to { out.note(later, j, place, area) }
+        places.push(place)
+        if o.what is .Push { .. } { within.push(area) }
+        i += 1
+    }
+    // What was there at first and is not now.
+    let k: u64 = 0
+    for j in pairs { if j != ALONE { for e in k..j { out.first[e].1 = true }; k = j + 1 } }
+    if later { for e in k..first.ops.len() { out.first[e].1 = true } }
+    let at = out.room(places.len())
+    let _ = std.slice.copy_from(mut out.words[at..out.used], places)
+    (at.to_u32(), places.len().to_u32())
+}
+
+/// Op `j` of the first moment is at `place` and covers `area`, at a later one
+/// differently; or one that was not there does.
+fn Sheet.note(mut s: Sheet, later: bool, j: u64, place: u32, area: Area) {
+    if !later || j == ALONE { if place != 0 || !later { s.first.push((place, later, area)) }; return }
+    let (p, moves, all) = s.first[j]
+    // Neither here nor there.
+    if p == 0 && place == 0 && !moves { return }
+    s.first[j] = (p, true, all.join(area))
+}
+
+/// An op that has no counterpart.
+const ALONE: u64 = std.u64.MAX
+
+/// Which op of `first` each of these is: the film draws mostly the same things
+/// in the same order, but some come and some go.
+fn Take.pairs(t: Take, first: Take) -> Vec<u64> {
+    let out = Vec.with_capacity<u64>(t.ops.len())
+    let (i, j) = (0u64, 0u64)
+    while i < t.ops.len() {
+        if t.is_like(i, first, j) { out.push(j); i += 1; j += 1; continue }
+        // How many came, or went.
+        let (came, went) = (0u64, 0u64)
+        for d in 1u64..64 {
+            if t.is_like(i + d, first, j) && t.is_like(i + d + 1, first, j + 1) { came = d; break }
+            if t.is_like(i, first, j + d) && t.is_like(i + 1, first, j + d + 1) { went = d; break }
+        }
+        j += went
+        if went > 0 { continue }
+        for _k in 0..std.num.max(came, 1) { if i < t.ops.len() { out.push(ALONE); i += 1 } }
+        // One took the place of another.
+        if came == 0 { j += 1 }
+    }
+    out
+}
+
+/// Whether two ops may be the same at different times. Past both ends all is
+/// alike.
+fn Take.is_like(t: Take, i: u64, z: Take, j: u64) -> bool {
+    if i >= t.ops.len() || j >= z.ops.len() { return i >= t.ops.len() && j >= z.ops.len() }
+    let (a, b) = (t.ops[i], z.ops[j])
+    let (n, m) = (a.to - a.from, b.to - b.from)
+    // A curve can have some pieces more or less.
+    n <= m + m / 4 + 2 && m <= n + n / 4 + 2 && match a.what {
+        .Clear { .. } => b.what is .Clear { .. }
+        .Even { v } => match b.what { .Even { v: w } => near_colour(v, w), _ => false }
+        .Shaded { .. } => b.what is .Shaded { .. }
+        .Faces => b.what is .Faces
+        .Picture { .. } => b.what is .Picture { .. }
+        .Read { .. } => b.what is .Read { .. }
+        .Push { .. } => b.what is .Push { .. }
+        .Pop { .. } => b.what is .Pop { .. }
+        .Blurred { .. } => b.what is .Blurred { .. }
+        .Shown { n } => match b.what { .Shown { n: m } => t.shown[n].id == z.shown[m].id, _ => false }
+    }
+}
+
+/// Whether one colour can become the other while the shutter is open.
+fn near_colour(a: u32, b: u32) -> bool {
+    for q in [0u32, 8, 16, 24] { if apart(((a >> q) & 255).to_u64(), ((b >> q) & 255).to_u64()) > 40 { return false } }
+    true
+}
+
+/// Whether two ops are the same but for where their shapes are.
+fn Sheet.alike(s: Sheet, a: u64, b: u64) -> bool {
+    let kind = s.words[b]
+    for k in 0..OP.to_u64() {
+        let w = k.to_u32()
+        if w == FROM || w == GROUPS || w == GROUPED || (w == MORE && (kind == READ || kind == SOFT)) { continue }
+        if s.words[a + k] != s.words[b + k] { return false }
+    }
+    true
+}
+
+/// Whether two alike ops have the same shape, or both cover `all` there is,
+/// and show the same.
+fn same_shape(t: Take, o: Op, z: Take, p: Op, all: bool) -> bool {
+    let edged = all || o.what is .Faces || same_edges(t.edges[o.from..o.to], z.edges[p.from..p.to])
+    match o.what {
+        .Clear { .. } | .Push { .. } | .Pop { .. } | .Picture { .. } => true
+        .Faces => {
+            for i in 0..o.to - o.from {
+                let (a, b) = (t.faces[o.from + i], z.faces[p.from + i])
+                if a.v != b.v { return false }
+                for q in 0u64..4 { if a.at[q].0 != b.at[q].0 || a.at[q].1 != b.at[q].1 { return false } }
+            }
+            true
+        }
+        .Blurred { n } => { if p.what is .Blurred { n: m } { same_numbers(t.softs[n].small, z.softs[m].small) } else { false } }
+        .Read { at, .. } => { if p.what is .Read { at: b, .. } { edged && at == b && t.px == z.px } else { false } }
+        .Shown { n } => { if p.what is .Shown { n: m } { edged && t.shown[n].id == z.shown[m].id } else { false } }
+        _ => edged
+    }
+}
+
+fn same_numbers(a: [f32], b: [f32]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+fn same_edges(a: [Edge], b: [Edge]) -> bool {
+    if a.len() != b.len() { return false }
+    // Nobody sees less than this.
+    for i in 0..a.len() { if a[i].way_to(b[i]) > 0.2 { return false } }
+    true
+}
+
+/// Write what an op at `to` draws, and there where it is. One that covers
+/// `all` there is has no edges.
+fn Op.write_shape(o: Op, t: Take, to: u64, all: bool, mut out: Sheet) {
+    let at = out.used
+    let m = to + MORE.to_u64()
+    match o.what {
+        .Clear { .. } | .Push { .. } | .Pop { .. } | .Picture { .. } => return
+        .Faces => { let _ = out.room((o.to - o.from) * FACE.to_u64()); put_faces(t.faces[o.from..o.to], mut out.words[at..out.used]); out.words[to + FROM.to_u64()] = at.to_u32(); return }
+        .Blurred { n } => { out.put_all(t.softs[n].small); out.words[m] = at.to_u32(); return }
+        .Read { at: from, wide, y, .. } => {
+            let end = std.num.min(from + wide * (o.area.y1.to_i64() - y).to_u64(), t.px.len())
+            let _ = out.room(end - from)
+            let _ = std.slice.copy_from(mut out.words[at..out.used], t.px[from..end])
+            out.words[m] = at.to_u32()
+        }
+        .Shown { n } => { for k in [6u64, 10] { out.shown.push((t.shown[n].id, m + k)) } }
+        _ => {}
+    }
+    if all { return }
+    let edges = out.room((o.to - o.from) * EDGE.to_u64())
+    put_edges(t.edges[o.from..o.to], mut out.words[edges..out.used])
+    out.words[to + FROM.to_u64()] = edges.to_u32()
+    if o.to - o.from > FEW {
+        let (groups, n) = put_groups(t, o.from, o.to, mut out)
+        out.words[to + GROUPS.to_u64()] = groups
+        out.words[to + GROUPED.to_u64()] = n
+    }
+}
+
+fn set_all(mut w: [u32], at: u32, v: [f32]) { for i in 0..v.len() { w[at.to_u64() + i] = v[i].to_bits() } }
+
+/// All of an op but its shape.
+fn Op.write(o: Op, t: Take, a: Area, mut w: [u32]) {
+    for (k, v) in [(AREA, a.x0), (AREA + 1, a.y0), (AREA + 2, a.x1), (AREA + 3, a.y1), (MANY, o.to - o.from)] { w[k.to_u64()] = v.to_u32() }
+    w[LAID.to_u64()] = o.blend.word()
+    w[ALPHA.to_u64()] = o.alpha.to_bits()
+    w[SOLID.to_u64()] = (o.alpha * 256.0 + 0.5).to_u32()
+    let m = MORE.to_u64()
+    w[0] = match o.what {
+        .Clear { v } => { w[VALUE.to_u64()] = v; CLEAR }
+        .Even { v } => { w[VALUE.to_u64()] = v; FLAT }
+        .Shaded { g, back } => {
+            set_all(mut w, MORE, [g.a.r, g.a.g, g.a.b, g.a.a, g.b.r, g.b.g, g.b.b, g.b.a])
+            w[m + 8] = if g.round { 1 } else { 0 }
+            set_all(mut w, MORE + 9, [g.x, g.y, g.gx, g.gy])
+            w[ALPHA.to_u64()] = g.alpha.to_bits()
+            set_all(mut w, BACK, [back.a, back.b, back.c, back.d, back.e, back.f])
+            SLOPE
+        }
+        .Faces => FACES
+        .Picture { .. } => CLEAR
+        .Shown { n } => {
+            let s = t.shown[n]
+            let p = s.at
+            set_all(mut w, MORE, [p.x, p.y, p.w, p.h])
+            for (k, size) in [(0u64, s.near), (1, s.next)] {
+                w[m + 4 + k * 4] = size.1.to_u32()
+                w[m + 5 + k * 4] = size.2.to_u32()
+                w[m + 6 + k * 4] = (size.0 * 4).to_u32()
+            }
+            w[m + 12] = p.deeper
+            set_all(mut w, BACK, [p.back.a, p.back.b, p.back.c, p.back.d, p.back.e, p.back.f])
+            SHOWN
+        }
+        .Read { wide, x, y, .. } => {
+            w[m + 1] = wide.to_u32()
+            w[m + 2] = x.to_u32()
+            w[m + 3] = y.to_u32()
+            READ
+        }
+        .Push { .. } => PUSH
+        .Pop { tint } => { if tint is .Some(v) { w[VALUE.to_u64()] = v; w[m] = 1 }; POP }
+        .Blurred { n } => {
+            let l = t.softs[n]
+            w[m + 1] = l.w.to_u32()
+            w[m + 2] = l.h.to_u32()
+            set_all(mut w, MORE + 3, [l.ox, l.oy, l.inv])
+            if l.tint is .Some(v) { w[VALUE.to_u64()] = v; w[m + 6] = 1 }
+            SOFT
+        }
+    }
+}
+
+/// Have the film say what is where in frame `n`, at `s.moments` moments of it
+/// at most and no more than its fastest thing needs. The images it shows for
+/// the first time are left in the canvas, in `fresh`.
+fn Blur.sheet<F: Film>(mut b: Blur, f: F, s: Spec, n: u64, mut c: Canvas) {
+    let t = n.to_f64() / s.fps.to_f64()
+    let long = s.shutter.to_f64() / s.fps.to_f64()
+    b.known = 0
+    b.keep(f, mut c, 0, t.to_f32())
+    if s.moments <= 1 { return }
+    b.keep(f, mut c, 1, (t + long).to_f32())
+    b.keep(f, mut c, 2, (t + long / 2.0).to_f32())
+    let most = b.measure()
+    // A step of a pixel cannot be seen.
+    let parts: u64 = 2
+    while parts * 2 < s.moments && parts.to_f32() < most {
+        for i in 0..parts { b.keep(f, mut c, 1 + parts + i, (t + long * (2 * i + 1).to_f64() / (2 * parts).to_f64()).to_f32()) }
+        parts *= 2
+    }
+}
+
+/// Find how many pixels each op of the first moment goes while the shutter is
+/// open, as far as the first three tell; and return the most.
+fn Blur.measure(mut b: Blur) -> f32 {
+    b.ways.clear()
+    for _i in 0..b.takes[0].ops.len() { b.ways.push(-1.0) }
+    let (mid, end) = (b.takes[2].pairs(b.takes[0]), b.takes[1].pairs(b.takes[0]))
+    let most: f32 = 0.0
+    let alone = false
+    for i in 0..mid.len() { if mid[i] != ALONE { b.ways[mid[i]] = b.takes[0].way_to(mid[i], b.takes[2], i) } else { alone = true } }
+    for i in 0..end.len() {
+        if end[i] == ALONE { alone = true; continue }
+        let j = end[i]
+        // Twice as far as half the way, or as all of it if the middle is not there.
+        let way = b.takes[0].way_to(j, b.takes[1], i)
+        b.ways[j] = if b.ways[j] < 0.0 { FAR } else { more(b.ways[j] * 2.0, way) }
+    }
+    for w in b.ways { most = more(most, if w < 0.0 { FAR } else { w }) }
+    if alone { more(most, FAR) } else { most }
+}
+
+/// What is not there all the time may have come from anywhere.
+const FAR: f32 = 16.0
+
+/// How far op `i` goes until it is op `j` of `z`.
+fn Take.way_to(t: Take, i: u64, z: Take, j: u64) -> f32 {
+    let (a, b) = (t.ops[i], z.ops[j])
+    if a.area.empty() && b.area.empty() { return 0.0 }
+    let (n, m) = (a.to - a.from, b.to - b.from)
+    if a.what is .Faces && b.what is .Faces {
+        // They are in the order of how far away they are, which changes.
+        let way = way_among(n, m, { j, k => t.faces[a.from + j].way_to(z.faces[b.from + k]) })
+        return more(way, a.area.off(b.area).to_f32())
+    }
+    if a.what is .Blurred { n } { if b.what is .Blurred { n: m } {
+        if t.softs[n].w != z.softs[m].w || t.softs[n].h != z.softs[m].h { return FAR }
+        // What is soft can take larger steps.
+        return more(far(t.softs[n].ox, z.softs[m].ox), far(t.softs[n].oy, z.softs[m].oy)) * 0.5
+    } }
+    // Edges out of sight may go where they like, but not what is between them.
+    let hidden = a.covers(t, a.area) && b.covers(z, b.area)
+    let most = if hidden { a.area.off(b.area).to_f32() } else if n == m { way_between(t.edges[a.from..a.to], z.edges[b.from..b.to]) } else { FAR }
+    // A curve may be in other pieces than before.
+    if !hidden && most > 4.0 { most = more(way_among(n, m, { j, k => t.edges[a.from + j].way_to(z.edges[b.from + k]) }), a.area.off(b.area).to_f32()) }
+    if a.what is .Shown { n } { if b.what is .Shown { n: m } { most = more(most, a.area.slid(t.shown[n].at, z.shown[m].at)) } }
+    if a.what is .Read { .. } { most = more(most, FAR) }
+    most
+}
+
+/// Whether an op's shape is no more than all of an area.
+fn Op.covers(o: Op, t: Take, a: Area) -> bool {
+    if o.to - o.from != 2 || !(o.what is .Even { .. } | .Shaded { .. } | .Read { .. } | .Shown { .. }) { return false }
+    let (p, q) = (t.edges[o.from], t.edges[o.from + 1])
+    let (l, r) = if p.x0 < q.x0 { (p, q) } else { (q, p) }
+    more(l.x0, l.x1) <= a.x0.to_f32() && less(r.x0, r.x1) >= a.x1.to_f32()
+        && more(less(l.y0, l.y1), less(r.y0, r.y1)) <= a.y0.to_f32() && less(more(l.y0, l.y1), more(r.y0, r.y1)) >= a.y1.to_f32()
+}
+
+@inline(always)
+fn far(a: f32, b: f32) -> f32 { let d = a - b; if d < 0.0 { -d } else { d } }
+
+@inline(always)
+fn Edge.way_to(a: Edge, b: Edge) -> f32 { more(more(far(a.x0, b.x0), far(a.x1, b.x1)), more(far(a.y0, b.y0), far(a.y1, b.y1))) }
+
+fn Face.way_to(a: Face, b: Face) -> f32 {
+    let most: f32 = 0.0
+    for q in 0u64..4 { most = more(most, more(far(a.at[q].0, b.at[q].0), far(a.at[q].1, b.at[q].1))) }
+    most
+}
+
+@overflow(wrap)
+fn way_between(a: [Edge], b: [Edge]) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..std.num.min(a.len(), b.len()) { most = more(most, a[i].way_to(b[i])) }
+    most
+}
+
+/// How far most of `n` things go that are `m` things later, if `way` says how
+/// far the first of a pair is from the second. Which belong together is not
+/// known, only that their order is about the same.
+fn way_among(n: u64, m: u64, way: (u64, u64) -> f32 from { way }) -> f32 {
+    if n == 0 || m == 0 { return FAR }
+    let ways = Vec.with_capacity<f32>(48)
+    let step = std.num.max(n / 48, 1)
+    let i: u64 = 0
+    while i < n {
+        let mid = i * m / n
+        let least: f32 = 1.0e9
+        for k in (if mid > 12 { mid - 12 } else { 0 })..std.num.min(mid + 13, m) { least = less(least, way(i, k)) }
+        ways.push(least)
+        i += step
+    }
+    ways.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    ways[ways.len() * 9 / 10]
+}
+
+/// How many pixels a picture goes within an area if its place changes from `p`
+/// to `q`.
+fn Area.slid(a: Area, p: Placed, q: Placed) -> f32 {
+    let most: f32 = 0.0
+    for (x, y) in [(a.x0, a.y0), (a.x1, a.y0), (a.x0, a.y1), (a.x1, a.y1)] {
+        let (ux, uy) = p.back.at(x.to_f32(), y.to_f32())
+        let (vx, vy) = q.back.at(x.to_f32(), y.to_f32())
+        // How far apart the parts of the picture are that are seen there.
+        most = more(most, more(far((ux - p.x) / p.w, (vx - q.x) / q.w) * p.w, far((uy - p.y) / p.h, (vy - q.y) / q.h) * p.h))
+    }
+    most / more(far(p.back.a * p.back.d, p.back.b * p.back.c).sqrt(), 0.0001)
+}
+
+/// Say of each tile in how many parts it needs the time, so that nothing gets
+/// past it between two moments: a thing may go as far at once as it is thick,
+/// and as most of a tile.
+fn Blur.write_needs(b: Blur, s: Spec, mut out: Sheet) {
+    let side = SIDE.to_u64()
+    let (wide, tall) = ((s.w + side - 1) / side, (s.h + side - 1) / side)
+    let needs = Vec.filled<u8>((wide * tall + 3) / 4 * 4, 0u8)
+    let most = std.num.max(b.known, 3) - 1
+    for i in 0..out.first.len() {
+        let (_, moves, all) = out.first[i]
+        if !moves || all.empty() { continue }
+        // What comes or goes does so between two moments: only as many as there
+        // are tell when.
+        let stays = i < b.ways.len() && b.ways[i] >= 0.0
+        let way = if stays { b.ways[i] } else { FAR }
+        let slim: f32 = 0.0
+        if i < b.takes[0].ops.len() {
+            let o = b.takes[0].ops[i]
+            if !o.area.empty() { slim = std.num.min(o.area.x1 - o.area.x0, o.area.y1 - o.area.y0).to_f32() / if o.to - o.from > 8 { 6.0 } else { 1.0 } }
+        }
+        let need = if stays { 2u64 } else { most }
+        while need < most && way > need.to_f32() * (slim + side.to_f32() * 0.75) { need *= 2 }
+        let v = need.to_u8()
+        for y in all.y0 / side..std.num.min((all.y1 - 1) / side + 1, tall) {
+            let row = y * wide
+            raise_to(mut needs[row + std.num.min(all.x0 / side, wide)..row + std.num.min((all.x1 - 1) / side + 1, wide)], v)
+        }
+    }
+    out.words[NEEDS.to_u64()] = out.used.to_u32()
+    for i in 0..needs.len() / 4 { out.push(needs[i * 4].to_u32() | (needs[i * 4 + 1].to_u32() << 8) | (needs[i * 4 + 2].to_u32() << 16) | (needs[i * 4 + 3].to_u32() << 24)) }
+}
+
+@overflow(wrap)
+fn raise_to(mut row: [u8], v: u8) { for i in 0..row.len() { if row[i] < v { row[i] = v } } }
+
+/// Have the film draw moment `k`, which is at `t`, for a card.
+fn Blur.keep<F: Film>(mut b: Blur, f: F, mut c: Canvas, k: u64, t: f32) {
+    if k >= b.takes.len() { b.takes.push(Take.new()) }
+    std.mem.swap(mut b.takes[k], mut c.take)
+    c.take.clear()
+    c.draw(f, t, .Card)
+    std.mem.swap(mut b.takes[k], mut c.take)
+    b.known = k + 1
+}
+
+/// Put the frame kept in the blur into words.
+fn Blur.write(b: Blur, k: Look, s: Spec, n: u64, mut out: Sheet) {
+    out.used = 0
+    out.shown.clear()
+    let _ = out.clean(HEAD)
+    out.words[WIDTH.to_u64()] = s.w.to_u32()
+    out.words[HEIGHT.to_u64()] = s.h.to_u32()
+    out.words[TIMES.to_u64()] = b.known.to_u32()
+    out.words[NUMBER.to_u64()] = n.to_u32()
+    let table = out.room(b.known * 2)
+    out.words[TAKES.to_u64()] = table.to_u32()
+    out.first.clear()
+    for i in 0..b.known {
+        let (at, many) = b.takes[i].write(b.takes[0], b.takes[i].pairs(b.takes[0]), i > 0, mut out)
+        out.words[table + i * 2] = at
+        out.words[table + i * 2 + 1] = many
+    }
+    b.write_needs(s, mut out)
+    k.write(s, n, mut out)
+}
+
+fn Look.write(k: Look, s: Spec, n: u64, mut out: Sheet) {
+    let flash = std.f32.clamp(k.flash, 0.0, 1.0)
+    out.words[GLOW.to_u64()] = (if k.glow > 0.002 { k.glow } else { 0.0 }).to_bits()
+    out.words[REACH.to_u64()] = k.reach().to_u32()
+    out.words[SPLIT.to_u64()] = (if k.split > 0.05 { k.split / (s.w.to_f32() * 0.5) } else { 0.0 }).to_bits()
+    out.words[FLASH.to_u64()] = flash.to_bits()
+    let burn = [k.burn.r * 255.0 * flash, k.burn.g * 255.0 * flash, k.burn.b * 255.0 * flash]
+    for q in 0u64..3 { out.words[BURN.to_u64() + q] = burn[q].to_bits() }
+    out.words[SHADE.to_u64()] = k.shade.to_bits()
+    out.words[GRAIN.to_u64()] = k.grain.to_bits()
+    out.words[EVEN.to_u64()] = if k.dithers() { 1 } else { 0 }
+    let slips = Vec.filled<i32>(s.h, 0i32)
+    if k.tear >= 1.0 { slip(mut slips, s.w, k.tear, n) }
+    out.words[ROWS.to_u64()] = out.used.to_u32()
+    for y in 0..s.h {
+        out.push(slips[y].to_u32())
+        out.push(noise_at(n / 2, y).to_u32())
+    }
+}
+
+test "a card is told where an image is that covers all, and one that covers a part" {
+    let spec = Spec { w: 64, h: 48, length: 1.0 }
+    let i = Image.new(40, 30, Vec.filled<u32>(1200, 0xFF808080u32))
+    for small in [false, true] {
+        let c = Canvas.for_card(64, 48)
+        c.stage = .Card
+        if small { c.image(i, 7.0, 5.0, 40.0, 30.0, 0.0) } else { c.image(i, -10.0, -10.0, 90.0, 70.0, 0.0) }
+        let b = Blur.new()
+        b.takes.push(Take.new())
+        std.mem.swap(mut b.takes[0], mut c.take)
+        b.known = 1
+        let out = Sheet.new()
+        b.write(Look {}, spec, 0, mut out)
+        assert out.shown.len() == 2 && out.shown[0].0 == i.id
+        let at = out.shown[0].1
+        let was = out.words[at]
+        out.settle(1 << 40, [(i.id, 5u64 << 32)])
+        assert out.words[at] == was && out.words[at + 1] == 5
+    }
+}
+
+test "an image that covers all is seen to move" {
+    let i = Image.new(40, 30, Vec.filled<u32>(1200, 0xFF808080u32))
+    let b = Blur.new()
+    for x in [0.0f32, 12.0, 6.0] {
+        let c = Canvas.for_card(64, 48)
+        c.stage = .Card
+        c.image(i, x - 20.0, -10.0, 104.0, 78.0, 0.0)
+        b.takes.push(Take.new())
+        std.mem.swap(mut b.takes[b.takes.len() - 1], mut c.take)
+    }
+    let way = b.measure()
+    assert way > 11.9 && way < 12.1
+}

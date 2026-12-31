@@ -1,0 +1,18 @@
+{
+  "size": "9:16",
+  "music": "../../tour/music/killa-krusher.wav",
+  "shots": [
+    { "kind": "code", "beats": 8, "figure": "petals",
+      "items": ["let size = 0", "let far  = 0", "let many = 1", "let turn = 0"],
+      "edits": [
+        { "line": 0, "to": "400" }, { "line": 0, "to": "130" }, { "line": 1, "to": "290" },
+        { "line": 2, "to": "5" }, { "line": 2, "to": "12" }, { "line": 3, "to": "t" }
+      ] },
+    { "kind": "slam", "drop": true, "items": ["Code", "in.", "Video", "out."] },
+    { "kind": "count", "from": 0, "to": 60, "unit": "fps", "text": "every frame *drawn*" },
+    { "kind": "ring" },
+    { "kind": "list", "items": ["Music", "Type", "3D"] },
+    { "kind": "wall", "text": "One story, *every size*" },
+    { "kind": "name", "text": "Ovid", "small": "Films from code. Native, in Blood." }
+  ]
+}

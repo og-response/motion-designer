@@ -1,0 +1,616 @@
+/// The picture at any moment. The camera is pushed by the kicks of the track;
+/// every shot counts its own beats from 0.
+namespace ovid_studio
+
+const TURN: f32 = 6.2831855
+
+impl ovid.Film for Film {
+    fn spec(f: Self) -> ovid.Spec { f.spec }
+
+    fn draw(f: Self, mut c: ovid.Canvas, t: f32) -> () {
+        let n = f.beats.cut(t, f.spec.fps.to_f32(), f.cuts)
+        let i = f.shot_at(n)
+        let m = n - f.scenes[i].from
+        c.clear(ovid.hex(f.ground_at(i, m)))
+        let calm = f.scenes[i].kind == Kind.Name
+        let hit = f.punch(t)
+        let blow = f.blow(n)
+        let lean: f32 = if n.to_u64() % 2 == 0 { 0.011 } else { -0.011 }
+        let far = (26.0 * blow + if calm { 0.0 } else { 5.0 * hit }) * f.u
+        c.move_by(far * ovid.wander(t * 19.0, 1), far * ovid.wander(t * 19.0, 2))
+        c.around(f.w / 2.0, f.h / 2.0, 1.0 + hit * (if calm { 0.012 } else { 0.05f32 }) + 0.05 * blow, if calm { 0.0 } else { hit * lean } + 0.02 * blow * ovid.wander(t * 15.0, 3))
+        // A shot comes in from one side, the next from the other; the drop and
+        // what follows the camera's fall are there at once.
+        if i > 0 && n - f.drop != m && f.scenes[i].kind != .Wall && f.scenes[i].kind != .Name {
+            let go = 1.0 - ovid.spring(f.seconds(m), 2.2, 0.85)
+            let side: f32 = if i % 2 == 0 { 1.0 } else { -1.0 }
+            if f.h > f.w { c.move_by(0.0, side * go * f.h * 0.42) } else { c.move_by(side * go * f.w * 0.42, 0.0) }
+        }
+        show(f, mut c, i, m, 1.0)
+    }
+
+    fn look(f: Self, t: f32) -> ovid.Look {
+        let n = f.beats.cut(t, f.spec.fps.to_f32(), f.cuts)
+        let i = f.shot_at(n)
+        let m = n - f.scenes[i].from
+        let hit = f.punch(t)
+        let blow = f.blow(n)
+        // On a light ground there is no dark for light to spill into.
+        let night = light_of(f.ground_at(i, m)) < 0.12
+        let calm = f.scenes[i].kind == Kind.Name
+        let burst: f32 = 0.0
+        for b in f.bursts { burst = std.f32.max(burst, f.after(n, b, 14.0)) }
+        ovid.Look {
+            // Where a count has filled the frame it is no longer dark.
+            glow: if night { (0.5 + 0.45 * hit + 0.7 * blow) * (if f.scenes[i].kind == Kind.Count { 1.0 - f.scenes[i].climbed(m) } else { 1.0 }) } else { 0.0 }
+            spread: 44.0 * f.u
+            // Colours part for a moment after the drop and a burst. At any other
+            // time they would only make the letters unsharp.
+            split: if calm { 0.0 } else { std.f32.max(blow - 0.2, 0.0) * 30.0 * f.u }
+            tear: 150.0 * f.u * f.slip(n)
+            // White at the drop; a ring bursts in the colour of its own fire.
+            flash: std.f32.max(0.92 * f.after(n, f.drop, 20.0) * (if f.drop > 0.0 { 1.0 } else { 0.0 }), 0.72 * burst)
+            burn: if burst > 0.01 { ovid.hex(f.accent).mix(ovid.gray(1.0), 0.15) } else { ovid.hex(0xFFF4E4) }
+            shade: if night { 0.42 } else { 0.15 }
+            grain: if night { 2.2 } else { 1.6 }
+        }
+    }
+}
+
+fn Film.shot_at(f: Film, n: f32) -> u64 {
+    let i: u64 = 0
+    while i + 1 < f.scenes.len() && f.scenes[i + 1].from <= n { i += 1 }
+    i
+}
+
+/// Seconds that `beats` last.
+fn Film.seconds(f: Film, beats: f32) -> f32 { beats * 60.0 / f.beats.bpm }
+
+/// 1 on beat `from`, gone soon after, and nothing before it.
+fn Film.after(f: Film, n: f32, from: f32, speed: f32) -> f32 { if n < from { 0.0 } else { (-f.seconds(n - from) * speed).exp() } }
+
+/// The great blows: the drop, and the burst of a ring.
+fn Film.blow(f: Film, n: f32) -> f32 {
+    let v = if f.drop > 0.0 { f.after(n, f.drop, 5.0) } else { 0.0 }
+    for b in f.bursts { v = std.f32.max(v, 0.8 * f.after(n, b, 5.0)) }
+    v
+}
+
+/// How hard the music pushes at `t`: every beat a little until the last bar
+/// rests, a heard kick more.
+fn Film.punch(f: Film, t: f32) -> f32 {
+    let n = f.beats.count(t + 0.001)
+    let beat = if n < f.rest { f.beats.pulse(t + 0.001, 0.25) * 0.5 } else { 0.0 }
+    let v = std.f32.max(beat, std.f32.min(f.beats.kick(t + 0.001, 0.25) * 1.4, 1.0))
+    v * (1.0 - ovid.ramp(n, f.rest, f.rest + 1.0))
+}
+
+/// How badly the picture tears: on the steps of a fall into the drop, and on
+/// the half beat before a shot ends.
+fn Film.slip(f: Film, n: f32) -> f32 {
+    let i = f.shot_at(n)
+    let end = f.scenes[i].from + f.scenes[i].long
+    let most: f32 = 0.0
+    if f.scenes[i].fuse {
+        for k in 0u64..4 { let at = end - 2.0 + k.to_f32() * 0.5; if n >= at { most = std.f32.max(most, 1.0 - f.seconds(n - at) / 0.075) } }
+    } else if i + 1 < f.scenes.len() && n >= end - 0.5 && f.scenes[i].long >= 4.0 { most = std.f32.max(1.0 - f.seconds(n - end + 0.5) / 0.075, 0.0) }
+    most
+}
+
+/// The ground of a shot, which a slam turns over on every word.
+fn Film.ground_at(f: Film, i: u64, m: f32) -> u32 {
+    let s = f.scenes[i]
+    if s.fuse && s.long > 1.0 && m >= s.long - 0.25 { return f.dark }
+    if s.kind == Kind.Slam && f.turned(i, m) { s.ink } else { s.back }
+}
+
+/// Never more than three times a second, for eyes that cannot bear flicker.
+fn Film.turned(f: Film, i: u64, m: f32) -> bool {
+    let s = f.scenes[i]
+    if s.kind != Kind.Slam { return false }
+    let k = std.num.min((std.f32.max(m, 0.0) / s.step).to_u64(), s.says.len() - 1)
+    k % 2 == 1 && f.seconds(s.step) > 0.34
+}
+
+/// Something that jumps ahead by 1 on every beat and rests until the next.
+fn jump(n: f32) -> f32 { n.floor() + ovid.snap((n - n.floor()) * 1.3) }
+
+/// Draw shot `i` at its beat `m`. `near` is how large it will be seen.
+fn show(f: Film, mut c: ovid.Canvas, i: u64, m: f32, near: f32) {
+    let s = f.scenes[i]
+    c.fill(ovid.rect(-f.w * 0.6, -f.h * 0.6, f.w * 2.2, f.h * 2.2), ovid.flat(ovid.hex(f.ground_at(i, m))))
+    if s.fuse && s.long > 1.0 && m >= s.long - 0.25 { return }
+    if i > 0 && f.scenes[i].from == f.drop && m < 1.4 { waves(f, mut c, m, ovid.hex(if f.turned(i, m) { s.back } else { s.ink })) }
+    c.save()
+    if s.fuse && s.kind != Kind.Code { fall(f, mut c, f.w / 2.0, f.h / 2.0, s.long, m, 0.35) }
+    match s.kind {
+        .Words => words(f, mut c, s, m)
+        .Slam => slam(f, mut c, i, m)
+        .Count => count(f, mut c, s, m)
+        .List => list(f, mut c, s, m)
+        .Image => image(f, mut c, s, m)
+        .Code => code(f, mut c, s, m)
+        .Ring => solid(f, mut c, s, m, near)
+        .Wall => wall(f, mut c, i, m)
+        .Name => name(f, mut c, s, m)
+    }
+    c.restore()
+}
+
+/// The camera falls into (x, y) on the last four half beats of a shot, each
+/// time by `more` of what it sees.
+fn fall(f: Film, mut c: ovid.Canvas, x: f32, y: f32, long: f32, m: f32, more: f32) {
+    let k: f32 = 1.0
+    for i in 0u64..4 { k = k * ovid.lerp(1.0, 1.0 + more, ovid.snap((m - long + 2.0) * 2.0 - i.to_f32())) }
+    let aim = ovid.snap((m - long + 2.0) * 2.0)
+    c.move_by((f.w / 2.0 - x) * aim, (f.h / 2.0 - y) * aim)
+    c.around(x, y, k, 0.0)
+}
+
+/// The blow of the drop goes out through the frame.
+fn waves(f: Film, mut c: ovid.Canvas, m: f32, ink: ovid.Color) {
+    for i in 0u64..3 {
+        let k = ovid.ramp(m, 0.1 * i.to_f32(), 1.0 + 0.1 * i.to_f32())
+        if k > 0.0 && k < 1.0 { c.stroke(ovid.circle(f.w / 2.0, f.h / 2.0, 1300.0 * f.u * ovid.ease_out(k)), 44.0 * f.u * (1.0 - k), ovid.flat(ink)) }
+    }
+}
+
+/// One word, `k` times its size about its own middle.
+fn word(f: Film, mut c: ovid.Canvas, w: Word, k: f32, color: ovid.Color) {
+    c.text(f.bold, w.text, w.x + w.wide * (1.0 - k) / 2.0, w.y - CAPS / 2.0 * w.size * (1.0 - k), ovid.Type { size: w.size * k, gap: TIGHT }, ovid.flat(color))
+}
+
+/// A line that comes up from behind an edge at beat `at`.
+fn under(f: Film, mut c: ovid.Canvas, line: [Word], m: f32, at: f32, color: ovid.Color, hot: ovid.Color) {
+    let up = ovid.snap(ovid.ramp(m, at, at + 1.0))
+    if up <= 0.0 { return }
+    for w in line {
+        c.save()
+        c.clip(0.0, w.y - w.size * 1.05, f.w, w.size * 1.4)
+        word(f, mut c, Word { text: w.text.clone(), x: w.x, y: w.y + (1.0 - up) * w.size * 1.4, size: w.size, wide: w.wide, hot: w.hot }, 1.0, if w.hot { hot } else { color })
+        c.restore()
+    }
+}
+
+/// Words that land one after another.
+fn landed(f: Film, mut c: ovid.Canvas, line: [Word], m: f32, step: f32, ink: ovid.Color, hot: ovid.Color) {
+    for i in 0..line.len() {
+        let at = i.to_f32() * step
+        if m < at { break }
+        let land = ovid.spring(f.seconds(m - at), 3.0, 0.62)
+        word(f, mut c, line[i], ovid.lerp(1.5, 1.0, land), (if line[i].hot { hot } else { ink }).fade(ovid.ramp(m, at - 0.01, at + 0.07)))
+    }
+}
+
+/// A sentence, a word on every step, and a line under it.
+fn words(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    c.around(f.w / 2.0, f.h / 2.0, 1.0 + 0.045 * m / s.long, 0.0)
+    landed(f, mut c, s.says[0], m, s.step, ovid.hex(s.ink), ovid.hex(s.hot))
+    under(f, mut c, s.small, m, std.f32.min(s.says[0].len().to_f32() * s.step, s.long - 1.5), ovid.hex(s.ink).fade(0.8), ovid.hex(s.hot))
+}
+
+/// One word at a time across the whole frame, its outlines running past above
+/// and below, the ground turned over on each.
+fn slam(f: Film, mut c: ovid.Canvas, i: u64, m: f32) {
+    let s = f.scenes[i]
+    let k = std.num.min((std.f32.max(m, 0.0) / s.step).to_u64(), s.says.len() - 1)
+    let own = m - k.to_f32() * s.step
+    let ink = ovid.hex(if f.turned(i, m) { s.back } else { s.ink })
+    let line = s.says[k]
+    if line.is_empty() { return }
+    let first = line[0]
+    let rows = 1 + ((line[line.len() - 1].y - first.y) / (LEAD * first.size) + 0.5).to_u64()
+    let tall = (rows.to_f32() - 1.0) * LEAD * first.size + first.size * CAPS
+    let gap = tall + first.size * 0.24
+    let from: f32 = if s.from == f.drop && k == 0 { 5.0 } else { 1.7 }
+    // Almost there in a quarter of a second, or a wide word would hang over
+    // the edges.
+    let land = 1.0 - (-f.seconds(own) * 20.0).exp()
+    // On long steps the word takes every beat.
+    let more = 0.05 * (-(own - own.floor()) * 7.0).exp()
+    let far = (f.h / gap / 2.0 + 0.5).to_u64() + 1
+    for r in 1..far {
+        for up in [true, false] {
+            let y = r.to_f32() * gap * (if up { -1.0 } else { 1.0f32 })
+            let run = (own + 0.3) * 46.0 * f.u * (if (r % 2 == 0) == up { -1.0 } else { 1.0f32 })
+            c.save()
+            c.move_by(run, y * land)
+            for w in line { c.stroke(f.bold.shape(w.text, w.x, w.y, w.size, TIGHT), 3.0 * f.u, ovid.flat(ink.fade(0.5 / r.to_f32()))) }
+            c.restore()
+        }
+    }
+    c.save()
+    c.around(f.w / 2.0, f.h / 2.0, ovid.lerp(from, 1.0, land) + if own >= 1.0 { more } else { 0.0 }, 0.0)
+    for w in line { word(f, mut c, w, 1.0, ink) }
+    c.restore()
+}
+
+/// The beat of a count's last leap.
+fn Scene.leaps(s: Scene) -> f32 { std.f32.max(s.long - 2.0, 1.0).floor() }
+
+/// How far a count has come at beat `m`, 0 to 1, each leap larger than the last.
+fn Scene.climbed(s: Scene, m: f32) -> f32 {
+    let steps = s.leaps()
+    let k: f32 = 0.0
+    let last: f32 = 0.0
+    for j in 0..steps.to_u64() + 1 {
+        let next = std.f32.pow((j.to_f32() + 1.0) / (steps + 1.0), 1.7)
+        k = k + (next - last) * ovid.snap((m - j.to_f32()) * 1.3)
+        last = next
+    }
+    k
+}
+
+/// A number that climbs by a leap on every beat while the frame fills up.
+fn count(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    let steps = s.leaps()
+    let k = s.climbed(m)
+    let done = m >= steps
+    let own = m - m.floor()
+    let full = k * (f.h + 80.0 * f.u)
+    let fill = if s.back == f.accent { ovid.hex(f.accent).mix(ovid.hex(s.ink), 0.2) } else { ovid.hex(f.accent) }
+    c.fill(ovid.rect(-f.w * 0.2, f.h + 40.0 * f.u - full, f.w * 1.4, full + 200.0 * f.u), ovid.flat(fill))
+    if done { waves(f, mut c, m - steps, ovid.hex(s.ink).fade(0.6)) }
+    let v = s.from_to.0 + (s.from_to.1 - s.from_to.0) * k
+    let shown = if s.comma { digits_of(v, s.digits).replace(".", ",") } else { digits_of(v, s.digits) }
+    let hit = if m < steps + 1.0 { (if done { 0.24 } else { 0.08f32 }) * (-own * 6.0).exp() } else { 0.0 }
+    let size = s.size
+    let unit = if s.unit == "" { 0.0 } else { size * (0.08 + f.bold.width(s.unit, 0.42, TIGHT)) }
+    let wide = cells(f.bold, shown) * size + unit
+    let left = f.w / 2.0 - wide / 2.0
+    let y = s.area.y + s.area.h / 2.0 + CAPS / 2.0 * size
+    // What the fill has reached is written in the colour that reads on it.
+    let over = if s.back == f.accent { s.ink } else if contrast(f.dark, f.accent) > contrast(f.light, f.accent) { f.dark } else { f.light }
+    let edge = f.h + 40.0 * f.u - full
+    for (color, top, tall) in [(s.ink, -f.h, edge + f.h), (over, edge, f.h * 2.0)] {
+        c.save()
+        c.clip(-f.w, top, f.w * 3.0, tall)
+        c.save()
+        c.around(f.w / 2.0, y - CAPS / 2.0 * size, 1.0 + hit, 0.0)
+        let x = left
+        for d in shown.chars() {
+            let room = cell(f.bold, d) * size
+            let one = std.text.from_scalar(d)
+            c.text(f.bold, one, x + (room - f.bold.width(one, size, 0.0)) / 2.0, y, ovid.Type { size }, ovid.flat(ovid.hex(color)))
+            x = x + room
+        }
+        if s.unit != "" { c.text(f.bold, s.unit, x + size * 0.08, y, ovid.Type { size: size * 0.42, gap: TIGHT }, ovid.flat(ovid.hex(color))) }
+        c.restore()
+        under(f, mut c, s.small, m, 0.5, ovid.hex(color), ovid.hex(color))
+        c.restore()
+    }
+}
+
+/// Rows that come in one after another; the newest is lit.
+fn list(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    let row = s.area.h
+    for i in 0..s.says.len() {
+        let at = i.to_f32() * s.step
+        if m < at { break }
+        let go = ovid.spring(f.seconds(m - at), 2.4, 0.8)
+        let off = if i + 1 < s.says.len() { ovid.snap(m - at - s.step) } else { ovid.snap(m - at - std.f32.max(s.step * 2.0, 1.0)) }
+        let y = s.area.y + row * i.to_f32()
+        // The light draws back to a mark at the row's beginning.
+        let wide = ovid.lerp((f.w - s.area.x) * go + 80.0 * f.u, row * 0.14, off)
+        c.fill(ovid.rect(ovid.lerp(-60.0 * f.u, s.area.x, off), y + row * 0.1, wide + (1.0 - off) * s.area.x, row * 0.8), ovid.flat(ovid.hex(s.hot)))
+        let w = s.says[i][0]
+        let color = ovid.hex(s.ink).mix(ovid.hex(if contrast(s.hot, s.back) > contrast(s.hot, s.ink) { s.back } else { s.ink }), 1.0 - off)
+        c.save()
+        c.move_by((1.0 - go) * -f.w * 0.5, 0.0)
+        word(f, mut c, w, 1.0, color)
+        c.restore()
+    }
+}
+
+/// A picture: alone it fills the frame and the camera looks at another part of
+/// it on every other beat; with words it lies beside them as a card.
+fn image(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    let .Some(p) = s.picture else { return }
+    let (iw, ih) = (p.w.to_f32(), p.h.to_f32())
+    if s.says.is_empty() && (f.h > f.w && iw > ih * 1.2 || f.w > f.h && ih > iw * 1.2) {
+        stack(f, mut c, s, p, m)
+        return
+    }
+    if s.says.is_empty() {
+        let looks: [(f32, f32, f32); 5] = [(0.5, 0.5, 1.08), (0.32, 0.34, 1.6), (0.7, 0.6, 1.75), (0.42, 0.72, 1.5), (0.5, 0.5, 1.12)]
+        let (x, y, z) = (0.5f32, 0.5f32, 1.9f32)
+        for j in 0..(s.long / 2.0 + 0.5).to_u64() {
+            let go = if j == 0 { ovid.spring(f.seconds(m), 1.6, 0.9) } else { ovid.snap(m / 2.0 * 1.4 - j.to_f32() * 1.4) }
+            let l = looks[if j + 1 == (s.long / 2.0 + 0.5).to_u64() && j > 0 { 4 } else { j % 4 }]
+            x = ovid.lerp(x, l.0, go)
+            y = ovid.lerp(y, l.1, go)
+            z = ovid.lerp(z, l.2, go)
+        }
+        let k = std.f32.max(f.w / iw, f.h / ih) * (z + 0.02 * m)
+        let (w, h) = (iw * k, ih * k)
+        let edge = 40.0 * f.u
+        c.image(p, std.f32.clamp(f.w / 2.0 - x * w, f.w + edge - w, -edge), std.f32.clamp(f.h / 2.0 - y * h, f.h + edge - h, -edge), w, h, 0.0)
+        return
+    }
+    let least = std.f32.min(s.area.w / iw, s.area.h / ih)
+    // In a tall frame the card is a window, and the camera goes over the
+    // picture from one end to the other, a step on every other beat.
+    let k = if f.h > f.w { std.f32.max(s.area.w / iw, s.area.h / ih) } else { least }
+    let (w, h) = (std.f32.min(iw * k, s.area.w), std.f32.min(ih * k, s.area.h))
+    let (x, y) = (s.area.x + s.area.w / 2.0, s.area.y + s.area.h / 2.0)
+    let steps = std.f32.max((s.long / 2.0 - 0.5).floor(), 1.0)
+    let seen: f32 = 0.0
+    for j in 1..steps.to_u64() + 1 { seen = seen + ovid.snap(m / 2.0 * 1.3 - j.to_f32() * 1.3) / steps }
+    let go = ovid.spring(f.seconds(m), 1.5, 0.72)
+    c.save()
+    c.move_by(0.0, (1.0 - go) * f.h * 0.6)
+    c.around(x, y, ovid.lerp(0.8, 1.0, go) + 0.012 * jump(m), ovid.lerp(0.22, -0.022, go) + 0.008 * jump(m) * 0.5)
+    let round = 26.0 * f.u
+    c.shadow(ovid.round_rect(x - w / 2.0, y - h / 2.0, w, h, round), 0.0, 26.0 * f.u, 34.0 * f.u, ovid.hex(0x000000).fade(0.5))
+    c.image_in(p, ovid.round_rect(x - w / 2.0, y - h / 2.0, w, h, round), x - w / 2.0 - (iw * k - w) * seen, y - h / 2.0 - (ih * k - h) * seen, iw * k, ih * k)
+    c.restore()
+    landed(f, mut c, s.says[0], m - 0.5, s.step, ovid.hex(s.ink), ovid.hex(s.hot))
+}
+
+/// A wide picture in a tall frame, sharp and whole: all of it across the
+/// middle, and over and under it two parts from nearby, which move on to
+/// others on every other beat. A high picture in a wide frame has them left and
+/// right of it.
+fn stack(f: Film, mut c: ovid.Canvas, s: Scene, p: ovid.Image, m: f32) {
+    let tall = f.h > f.w
+    let (gap, edge) = (10.0 * f.u, 40.0 * f.u)
+    // How large the whole is, and how wide the bands beside it.
+    let (w, h) = if tall { (f.w, f.w * p.h.to_f32() / p.w.to_f32()) } else { (f.h * p.w.to_f32() / p.h.to_f32(), f.h) }
+    let (mid, all) = if tall { (h, f.h) } else { (w, f.w) }
+    let band = (all - mid) / 2.0
+    let k = std.f32.max(1.9, (band + 60.0 * f.u) / mid)
+    let looks: [(f32, f32); 4] = [(0.18, 0.3), (0.82, 0.62), (0.45, 0.75), (0.7, 0.2)]
+    for i in 0u64..3 {
+        // The whole comes first, the parts on the next two half beats.
+        let at = [0.5f32, 0.0, 1.0][i]
+        if m < at { continue }
+        let go = ovid.spring(f.seconds(m - at), 1.8, 0.86)
+        let from = [0.0f32, band, band + mid][i]
+        let long = [band, mid, band][i]
+        // Bands go on past the frame's edge, for the camera is never still.
+        let a = if i == 0 { -edge } else { from + gap / 2.0 }
+        let b = if i == 2 { all + edge } else { from + long - gap / 2.0 }
+        let off = (1.0 - go) * 1.1 * [-1.0f32, 1.0, 1.0][i]
+        c.save()
+        if tall { c.move_by(off * f.w, 0.0) } else { c.move_by(0.0, off * f.h) }
+        let place = if tall { ovid.rect(-edge, a, f.w + 2.0 * edge, b - a) } else { ovid.rect(a, -edge, b - a, f.h + 2.0 * edge) }
+        let z = if i == 1 { 1.0 + 2.0 * edge / (if tall { f.w } else { f.h }) } else { k * (1.0 + 0.008 * m) }
+        let (u, v) = if i == 1 { (0.5f32, 0.5f32) } else { looks[i / 2] }
+        if i != 1 {
+            for j in 1..(s.long / 2.0 + 0.5).to_u64() + 1 {
+                let to = looks[(j + i / 2) % 4]
+                let moved = ovid.snap(m / 2.0 * 1.4 - j.to_f32() * 1.4)
+                u = ovid.lerp(u, to.0, moved)
+                v = ovid.lerp(v, to.1, moved)
+            }
+        }
+        let (x, y) = if tall { (f.w / 2.0, from + long / 2.0) } else { (from + long / 2.0, f.h / 2.0) }
+        // Never so far that the picture ends within its band.
+        let (left, right) = if tall { (-edge, f.w + edge) } else { (a, b) }
+        let (top, low) = if tall { (a, b) } else { (-edge, f.h + edge) }
+        let px = if i == 1 { x - w * z / 2.0 } else { std.f32.clamp(x - u * w * z, right - w * z, left) }
+        let py = if i == 1 { y - h * z / 2.0 } else { std.f32.clamp(y - v * h * z, low - h * z, top) }
+        c.image_in(p, place, px, py, w * z, h * z)
+        c.restore()
+    }
+}
+
+/// A line's number for the figure, going over from its last value.
+fn Film.value(f: Film, s: Scene, line: u64, m: f32) -> f32 {
+    let (_, first) = parts_of(s.lines[line])
+    let v = number_in(first)
+    for i in 0..s.edits.len() {
+        let at = i.to_f32() * s.step
+        if s.edits[i].line != line || m < at { continue }
+        v = if s.edits[i].to == "t" { f.seconds(m - at) + v } else { ovid.lerp(v, number_in(s.edits[i].to), ovid.snap((m - at) * 1.4)) }
+    }
+    v
+}
+
+fn number_in(s: str) -> f32 {
+    let whole: f32 = 0.0
+    let part: f32 = 0.0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 46 { part = 1.0 }
+        if b < 48 || b > 57 { continue }
+        if part > 0.0 { part = part / 10.0; whole = whole + (b - 48).to_f32() * part } else { whole = whole * 10.0 + (b - 48).to_f32() }
+    }
+    if s.starts_with("-") { -whole } else { whole }
+}
+
+/// Code in which a value changes on every step, lit where it changed, and
+/// beside it what the code draws.
+fn code(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    let cell = f.mono.width("0", 1.0, 0.0)
+    if s.fuse && !s.edits.is_empty() {
+        let e = s.edits[s.edits.len() - 1]
+        let (_, x, y, size) = s.place(cell, e.line)
+        fall(f, mut c, x + cell * size * letters_in(e.to).to_f32() / 2.0, y - size * 0.27, s.long, m, 0.85)
+    }
+    for i in 0..s.lines.len() {
+        let (name_y, x, y, size) = s.place(cell, i)
+        let (head, value) = parts_of(s.lines[i])
+        let since: f32 = -1.0
+        let newest = false
+        for j in 0..s.edits.len() {
+            let at = j.to_f32() * s.step
+            if s.edits[j].line != i || m < at { continue }
+            value = s.edits[j].to.clone()
+            since = m - at
+            newest = j + 1 == s.edits.len() || m < at + s.step
+        }
+        // The lines are there one after another, faster than anybody counts.
+        let come = ovid.ease_out(ovid.ramp(m + 0.12, 0.06 * i.to_f32(), 0.06 * i.to_f32() + 0.3))
+        c.text(f.mono, head, s.area.x - (1.0 - come) * 90.0 * f.u, name_y, ovid.Type { size: s.size }, ovid.flat(ovid.hex(s.ink).fade(0.62 * come)))
+        if value == "" { continue }
+        let long = cell * size * letters_in(value).to_f32()
+        if newest {
+            let grow = 1.0 + 0.35 * (1.0 - ovid.spring(f.seconds(since), 3.2, 0.55))
+            let (bw, bh) = ((long + size * 0.28) * grow, size * 1.24 * grow)
+            c.fill(ovid.rect(x + long / 2.0 - bw / 2.0, y - size * 0.3 - bh / 2.0, bw, bh), ovid.flat(ovid.hex(s.hot)))
+        }
+        c.text(f.mono, value, x, y, ovid.Type { size }, ovid.flat(ovid.hex(if newest { s.back } else { s.ink }).fade(come)))
+    }
+    if !s.figure { return }
+    // The figure reads its numbers from the very lines above.
+    let (big, far, many, turn) = (120.0f32, 0.0f32, 1.0f32, 0.0f32)
+    for i in 0..s.lines.len() {
+        let l = s.lines[i]
+        if l.contains("size") { big = f.value(s, i, m) } else if l.contains("far") { far = f.value(s, i, m) } else if l.contains("many") { many = f.value(s, i, m) } else if l.contains("turn") { turn = f.value(s, i, m) }
+    }
+    c.save()
+    if f.h > f.w {
+        let room = f.h - 200.0 * f.u - s.area.y - s.area.h
+        c.move_by(f.w / 2.0, s.area.y + s.area.h + room / 2.0)
+        let k = std.f32.min(f.w * 0.44, room * 0.49) / s.reach
+        c.zoom(k, k)
+    } else {
+        c.move_by(f.w * 0.725, f.h / 2.0)
+        let k = std.f32.min(f.w * 0.235, f.h * 0.4) / s.reach
+        c.zoom(k, k)
+    }
+    // Where two meet there is twice the light.
+    c.blend(if light_of(s.back) < 0.12 { ovid.Blend.Add } else { ovid.Blend.Multiply })
+    for i in 0..std.num.min(many.ceil().to_u64(), 60) {
+        let a = turn - TURN / 4.0 + i.to_f32() / many * TURN
+        c.fill(ovid.circle(far * a.cos(), far * a.sin(), big), ovid.flat(ovid.hex(s.hot)))
+    }
+    c.restore()
+}
+
+/// A solid ring: it turns a step on every beat, cracks wider each time, bursts
+/// in the middle of the shot and is whole again two beats later.
+fn solid(f: Film, mut c: ovid.Canvas, s: Scene, m: f32, near: f32) {
+    let burst_at = (s.long / 2.0).floor()
+    let size = std.f32.min(f.h * 0.37, f.w * 0.325)
+    let (x, y) = (f.w / 2.0, f.h / 2.0)
+    let part = m - m.floor()
+    let come = ovid.spring(f.seconds(m), 1.3, 0.8)
+    let crack = if m < 1.0 { 0.0 } else if m < burst_at { std.f32.min(0.1 * m.floor(), 0.4) } else if m < burst_at + 2.0 { 0.0 } else { 0.14f32 }
+    let burst = if m < burst_at { 0.0 } else { ovid.snap(ovid.ramp(m, burst_at, burst_at + 1.0)) - ovid.ease_in(ovid.ramp(m, burst_at + 1.0, burst_at + 2.0)) }
+    let open = crack * (-part * 5.0).exp() + 0.68 * burst
+    // What is inside shines out through the cracks.
+    let heat = std.f32.min(open * 1.5, 1.0)
+    let night = light_of(s.back) < 0.12
+    if heat > 0.01 && night {
+        c.save()
+        c.blend(.Add)
+        c.fill(ovid.circle(x, y, size * 2.5), ovid.radial(x, y, size * 2.5, ovid.hex(f.accent).fade(heat), ovid.hex(f.accent).fade(0.0)))
+        c.restore()
+    }
+    c.ring(ovid.Ring { x, y, size: size * ovid.lerp(3.6, 1.0, come), spin: 0.5 + jump(m) * 0.62 + m * 0.05, tilt: 0.95 - m * 0.14, open, fine: if near > 0.5 { 72 } else { 24 } }, f.skin)
+    if m >= burst_at && near > 0.5 && night { sparks(f, mut c, f.seconds(m - burst_at), size) }
+}
+
+/// Sparks from the burst, `s` seconds after it.
+fn sparks(f: Film, mut c: ovid.Canvas, s: f32, size: f32) {
+    c.save()
+    c.blend(.Add)
+    for i in 0u64..150 {
+        let a = ovid.chance(i * 3) * TURN
+        let fast = 0.25 + 0.75 * ovid.chance(i * 3 + 1)
+        // Air slows them, and they go out one by one.
+        let r = size * (0.65 + 3.1 * fast * (1.0 - (-s * 2.6).exp()))
+        let left = 1.0 - s / (0.5 + 1.3 * ovid.chance(i * 3 + 2))
+        if left <= 0.0 { continue }
+        let color = ovid.hex(f.accent).mix(ovid.hex(f.skin.glint), left * left)
+        c.fill(ovid.circle(f.w / 2.0 + r * a.cos(), f.h / 2.0 + r * a.sin() + 160.0 * f.u * s * s, (2.0 + 6.5 * left * fast) * f.u), ovid.flat(color))
+    }
+    c.restore()
+}
+
+/// Which frames of the wall the camera looks at, a beat each from the third.
+const LOOKS: [(f32, f32); 6] = [(0.0, 0.0), (1.0, 1.0), (-1.0, 0.0), (1.0, -1.0), (0.0, 1.0), (0.0, 0.0)]
+
+/// The camera backs off, and the shot before was one frame of many: all the
+/// shots so far, each at a moment of its own. Then the words over them.
+fn wall(f: Film, mut c: ovid.Canvas, i: u64, m: f32) {
+    let s = f.scenes[i]
+    let talk = if s.says.is_empty() { s.long + 9.0 } else { std.f32.max(s.long - s.says[0].len().to_f32() * s.step - 1.0, 1.5).floor() }
+    let (gw, gh) = (f.w + 90.0 * f.u, f.h + 90.0 * f.u)
+    let back = ovid.ease_in_out(ovid.ramp(m, 0.0, 1.8))
+    let shut = ovid.snap(m - talk)
+    let over = 5.2 - 2.5 * ovid.snap(m - 2.0) + 2.5 * shut
+    let k = 1.0 / ovid.lerp(1.0, over, back)
+    let (look_x, look_y) = (0.0f32, 0.0f32)
+    for j in 1u64..6 {
+        if j.to_f32() + 1.0 >= talk && j < 5 { continue }
+        let go = if j == 5 { shut } else { ovid.snap(m - 1.0 - j.to_f32()) }
+        look_x = look_x + (LOOKS[j].0 * gw - if j == 5 { look_x } else { LOOKS[j - 1].0 * gw }) * go
+        look_y = look_y + (LOOKS[j].1 * gh - if j == 5 { look_y } else { LOOKS[j - 1].1 * gh }) * go
+    }
+    c.save()
+    c.around(f.w / 2.0, f.h / 2.0, k, 0.0)
+    c.move_by(-look_x, -look_y)
+    for gy in 0u64..7 {
+        for gx in 0u64..7 {
+            let x = (gx.to_f32() - 3.0) * gw
+            let y = (gy.to_f32() - 3.0) * gh
+            if std.f32.abs(x - look_x) - f.w / 2.0 > f.w / 2.0 / k || std.f32.abs(y - look_y) - f.h / 2.0 > f.h / 2.0 / k { continue }
+            let mid = gx == 3 && gy == 3
+            let which = if mid { i - 1 } else { (gx + gy * 2) % i }
+            if f.scenes[which].kind == Kind.Wall || f.scenes[which].kind == Kind.Name { which = 0 }
+            let long = f.scenes[which].long
+            let own = if mid { long - 0.6 + m * 0.05 } else { ovid.chance(gx * 31 + gy * 7 + 5) * long + m }
+            own = own - (own / (long - 0.3)).floor() * (long - 0.3)
+            c.save()
+            c.move_by(x, y)
+            c.clip(0.0, 0.0, f.w, f.h)
+            show(f, mut c, which, own, if mid { 1.0 - back } else { 0.2 })
+            c.restore()
+        }
+    }
+    c.restore()
+    if s.says.is_empty() || m < talk { return }
+    c.fill(ovid.rect(-f.w * 0.1, -f.h * 0.1, f.w * 1.2, f.h * 1.2), ovid.flat(ovid.hex(s.back).fade(0.72 * shut)))
+    landed(f, mut c, s.says[0], m - talk, s.step, ovid.hex(s.ink), ovid.hex(s.hot))
+}
+
+/// The name and the line under it, and then nothing moves. A name that begins
+/// with an O gets the ring for it.
+fn name(f: Film, mut c: ovid.Canvas, s: Scene, m: f32) {
+    let ink = ovid.hex(s.ink)
+    let hot = ovid.hex(s.hot)
+    if !s.round {
+        // Letters come up from behind an edge, one after another.
+        let i: u64 = 0
+        for w in s.says[0] {
+            c.save()
+            c.clip(0.0, w.y - w.size * 0.95, f.w, w.size * 1.2)
+            for l in f.bold.letters(w.text, w.size, TIGHT) {
+                let up = ovid.spring(f.seconds(m) - 0.035 * i.to_f32(), 1.9, 0.75)
+                c.letter(f.bold, l.glyph, w.x + l.x, w.y + (1.0 - up) * w.size * 1.25, w.size, ovid.flat(if w.hot { hot } else { ink }))
+                i += 1
+            }
+            c.restore()
+        }
+        under(f, mut c, s.small, m, 2.0, ink, hot)
+        return
+    }
+    let w = s.says[0][0]
+    let radius = 0.307 * w.size
+    let ox = w.x - 0.896 * w.size + radius * 1.36
+    let oy = w.y - 0.364 * w.size
+    let rest = ovid.spring(f.seconds(m), 1.1, 0.82)
+    let slide = ovid.spring(f.seconds(m - 1.0), 1.7, 0.85)
+    let rx = ovid.lerp(f.w / 2.0, ox, slide)
+    let ry = ovid.lerp(f.h / 2.0, oy, slide)
+    let rr = ovid.lerp(std.f32.min(f.w, f.h) * 0.36, radius, slide) * (1.0 + 0.1 * f.punch(f.beats.when(m + s.from)))
+    if m > 1.0 {
+        let out = ovid.spring(f.seconds(m - 1.0), 1.5, 0.8)
+        c.save()
+        c.clip(rx + rr * 1.1, 0.0, f.w, f.h)
+        c.text(f.bold, w.text, ovid.lerp(ox - w.wide, w.x, out), w.y, ovid.Type { size: w.size, gap: TIGHT }, ovid.flat(ink))
+        c.restore()
+    }
+    let away = (1.0 - rest) * 2.4
+    if light_of(s.back) > 0.12 {
+        // The ring lies on the paper and throws a shadow.
+        c.push()
+        c.ring(ovid.Ring { x: rx, y: ry, size: rr, spin: away * 1.6, tilt: away, fine: 36 }, f.skin)
+        c.pop(ovid.Finish { alpha: 0.42, blur: rr * 0.13, dx: rr * 0.06, dy: rr * 0.16, tint: .Some(ovid.hex(f.skin.dark)) })
+    }
+    c.ring(ovid.Ring { x: rx, y: ry, size: rr, spin: away * 1.6, tilt: away, fine: 84 }, f.skin)
+    under(f, mut c, s.small, m, 2.0, ink, hot)
+}

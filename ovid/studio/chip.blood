@@ -1,0 +1,217 @@
+/// An NVIDIA card as something that computes: its library's calls, memory on
+/// it, and the kernels of `chip`, which draw frames there.
+namespace ovid_studio
+
+/// A call of the card's library.
+@derive(Copy)
+enum Cu { Begin, Device, Context, Current, Leave, Module, Kernel, Room, Free, Host, HostFree, Stream, StreamEnd, Wait, Done, Event, EventEnd, Mark, Reached, WaitFor, Send, SendNow, Launch }
+
+fn Cu.name(c: Cu) -> (u64, std.ffi.CStr) {
+    match c {
+        .Begin => (0, c"cuInit")
+        .Device => (1, c"cuDeviceGet")
+        .Context => (2, c"cuCtxCreate_v2")
+        .Current => (3, c"cuCtxSetCurrent")
+        .Leave => (4, c"cuCtxDestroy_v2")
+        .Module => (5, c"cuModuleLoadData")
+        .Kernel => (6, c"cuModuleGetFunction")
+        .Room => (7, c"cuMemAlloc_v2")
+        .Free => (8, c"cuMemFree_v2")
+        .Host => (9, c"cuMemAllocHost_v2")
+        .HostFree => (10, c"cuMemFreeHost")
+        .Stream => (11, c"cuStreamCreate")
+        .StreamEnd => (12, c"cuStreamDestroy_v2")
+        .Wait => (13, c"cuStreamSynchronize")
+        .Done => (14, c"cuStreamQuery")
+        .Event => (15, c"cuEventCreate")
+        .EventEnd => (16, c"cuEventDestroy_v2")
+        .Mark => (17, c"cuEventRecord")
+        .Reached => (18, c"cuEventQuery")
+        .WaitFor => (19, c"cuEventSynchronize")
+        .Send => (20, c"cuMemcpyHtoDAsync_v2")
+        .SendNow => (21, c"cuMemcpyHtoD_v2")
+        .Launch => (22, c"cuLaunchKernel")
+    }
+}
+
+// One piece of memory holds all there is to know of a card in use, and its
+// address is the card's number. In it, from the start:
+const CONTEXT: u64 = 8
+const MODULE: u64 = 16
+const WIDE: u64 = 24
+const HIGH_UP: u64 = 32
+/// How many bytes a row of a finished picture has.
+const STEP: u64 = 40
+/// How many rooms for frames each encoder has.
+const PLACES: u64 = 48
+/// How many frames were begun.
+const BEGUN: u64 = 56
+/// What the film gave the card to keep: how many pieces, and where they are.
+const KEPT: u64 = 64
+const KERNEL: u64 = 128
+const LIBRARY: u64 = 256
+const KEEPING: u64 = 1024
+const PIECES: u64 = 256
+const DESKS: u64 = 4096
+const ROOMS: u64 = 12288
+
+// Frames are drawn at desks in turn. At each there are the stream its orders
+// go through, the frame's words here and on the card and how many bytes there
+// is room for, its pixels, its light, and its nodes.
+const DESK: u64 = 512
+const FLOW: u64 = 0
+const HERE: u64 = 8
+const THERE: u64 = 16
+const HOLDS: u64 = 24
+const PIXELS: u64 = 32
+const LIGHT: u64 = 40
+const NODES: u64 = 48
+/// Numbers for a kernel, and where each of them is.
+const GIVEN: u64 = 128
+const PLACED: u64 = 256
+const MANY_DESKS: u64 = 8
+
+// A room has the finished picture, a mark that is reached when it is, and what
+// the encoder calls the picture, always and now.
+const PLACE: u64 = 64
+const FINAL: u64 = 0
+const FINISHED: u64 = 8
+const LISTED: u64 = 16
+const MAPPED: u64 = 24
+const MANY_ROOMS: u64 = 128
+
+fn desk_of(card: u64, n: u64) -> u64 { card + DESKS + n % MANY_DESKS * DESK }
+fn room_of(card: u64, n: u64) -> u64 { card + ROOMS + n * PLACE }
+
+fn Cu.at(c: Cu, card: u64) -> u64 needs { std.Unsafe } { read8(card + LIBRARY + c.name().0 * 8) }
+
+/// Take the card into use. Whoever waits for it sleeps.
+fn wake(card: u64) -> bool needs { Win, Call, std.Unsafe } {
+    let lib = Win.library(c"nvcuda.dll", 0, SYSTEM)
+    if lib == 0 { return false }
+    for c in [Cu.Begin, Cu.Device, Cu.Context, Cu.Current, Cu.Leave, Cu.Module, Cu.Kernel, Cu.Room, Cu.Free, Cu.Host, Cu.HostFree, Cu.Stream, Cu.StreamEnd, Cu.Wait, Cu.Done, Cu.Event, Cu.EventEnd, Cu.Mark, Cu.Reached, Cu.WaitFor, Cu.Send, Cu.SendNow, Cu.Launch] {
+        let (k, name) = c.name()
+        let at = Win.entry(lib, name)
+        if at == 0 { return false }
+        write8(card + LIBRARY + k * 8, at)
+    }
+    if Call.one(Cu.Begin.at(card), 0) != 0 || Call.two(Cu.Device.at(card), card, 0) != 0 { return false }
+    Call.three(Cu.Context.at(card), card + CONTEXT, 4, read4(card).to_u64()) == 0
+}
+
+/// Give the card its kernels.
+fn teach(card: u64) -> bool needs { Win, Call, std.Unsafe } {
+    let code: [u8] = KERNELS
+    // Clean memory, so the text ends with a zero.
+    let text = Win.room(0x40, code.len() + 1)
+    if text == 0 { return false }
+    let _ = Win.copy_in(text, code, code.len())
+    let fine = Call.two(Cu.Module.at(card), card + MODULE, text) == 0
+    let _ = Win.free(text)
+    for k in [Kernel.Draw, Kernel.Shine, Kernel.Air, Kernel.Spread, Kernel.Nodes, Kernel.Finish] {
+        let (n, name) = k.name()
+        fine = fine && Call.three(Cu.Kernel.at(card), card + KERNEL + n * 8, read8(card + MODULE), name.as_ptr()) == 0
+    }
+    fine
+}
+
+@derive(Copy)
+enum Kernel { Draw, Shine, Air, Spread, Nodes, Finish }
+
+fn Kernel.name(k: Kernel) -> (u64, std.ffi.CStr) {
+    match k {
+        .Draw => (0, c"draw")
+        .Shine => (1, c"shine")
+        .Air => (2, c"air")
+        .Spread => (3, c"spread")
+        .Nodes => (4, c"nodes")
+        .Finish => (5, c"finish")
+    }
+}
+
+/// Have `blocks` blocks of `threads` threads run a kernel, after all that was
+/// ordered at this desk before.
+fn launch(card: u64, desk: u64, k: Kernel, blocks: u64, threads: u64, given: [u64]) -> bool needs { Call, std.Unsafe } {
+    for i in 0..given.len() {
+        write8(desk + GIVEN + i * 8, given[i])
+        write8(desk + PLACED + i * 8, desk + GIVEN + i * 8)
+    }
+    Call.launch(Cu.Launch.at(card), read8(card + KERNEL + k.name().0 * 8), blocks, 1, 1, threads, 1, 1, 0, read8(desk + FLOW), desk + PLACED, 0) == 0
+}
+
+/// `n` bytes on the card, whose address goes to `to`.
+fn space(card: u64, to: u64, n: u64) -> bool needs { Call, std.Unsafe } { Call.two(Cu.Room.at(card), to, n) == 0 }
+
+/// Free what `at` has the address of.
+fn give_back(card: u64, c: Cu, at: u64) needs { Call, std.Unsafe } {
+    if read8(at) != 0 { let _ = Call.one(c.at(card), read8(at)) }
+    write8(at, 0)
+}
+
+/// Get a desk ready for `n` bytes of words.
+fn fit(card: u64, desk: u64, n: u64) -> bool needs { Call, std.Unsafe } {
+    if read8(desk + HOLDS) >= n { return true }
+    give_back(card, .HostFree, desk + HERE)
+    give_back(card, .Free, desk + THERE)
+    let much = std.num.max(n * 3 / 2, 2097152)
+    let fine = Call.two(Cu.Host.at(card), desk + HERE, much) == 0 && space(card, desk + THERE, much)
+    write8(desk + HOLDS, if fine { much } else { 0 })
+    fine
+}
+
+/// The small pictures of the light: how many numbers they are together, and
+/// how many pixels and lines each has.
+fn small(w: u64, h: u64) -> (u64, u64, u64, u64) {
+    let (a, b) = ((w + 7) / 8 + 1, (h + 7) / 8 + 1)
+    let (c, d) = ((a - 1) / 2 + 2, (b - 1) / 2 + 2)
+    ((a * b + c * d) * 3, a * b, a + c, b + d)
+}
+
+fn set_up(card: u64, desk: u64) -> bool needs { Call, std.Unsafe } {
+    let (w, h) = (read8(card + WIDE), read8(card + HIGH_UP))
+    let (light, nodes, _, _) = small(w, h)
+    Call.two(Cu.Stream.at(card), desk + FLOW, 0) == 0 && space(card, desk + PIXELS, w * h * 4) && space(card, desk + LIGHT, light * 4) && space(card, desk + NODES, nodes * 24)
+}
+
+/// Bytes of a finished picture.
+fn picture_of(card: u64) -> u64 needs { std.Unsafe } { read8(card + STEP) * read8(card + HIGH_UP) * 3 / 2 }
+
+fn clear_away(card: u64) needs { Call, std.Unsafe } {
+    for k in 0..MANY_DESKS {
+        let desk = desk_of(card, k)
+        if read8(desk + FLOW) != 0 { let _ = Call.one(Cu.Wait.at(card), read8(desk + FLOW)) }
+        for at in [THERE, PIXELS, LIGHT, NODES] { give_back(card, .Free, desk + at) }
+        give_back(card, .HostFree, desk + HERE)
+        give_back(card, .StreamEnd, desk + FLOW)
+    }
+    for k in 0..MANY_ROOMS {
+        give_back(card, .Free, room_of(card, k) + FINAL)
+        give_back(card, .EventEnd, room_of(card, k) + FINISHED)
+    }
+}
+
+/// Order all there is to do for a frame in a room.
+fn order(card: u64, desk: u64, room: u64, s: ovid.Sheet) -> bool needs { Win, Call, std.Unsafe } {
+    let (w, h) = (read8(card + WIDE), read8(card + HIGH_UP))
+    let line = LINE
+    let n = s.used * 4
+    if !fit(card, desk, n) { return false }
+    let _ = Win.copy_words(read8(desk + HERE), s.words, n)
+    let (words, px, light, nodes) = (read8(desk + THERE), read8(desk + PIXELS), read8(desk + LIGHT), read8(desk + NODES))
+    if Call.four(Cu.Send.at(card), words, read8(desk + HERE), n, read8(desk + FLOW)) != 0 { return false }
+    if !launch(card, desk, .Draw, ((w + 15) / 16) * ((h + 15) / 16), 256, [words, px]) { return false }
+    let (_, spots, columns, rows) = small(w, h)
+    if s.shines() {
+        if !launch(card, desk, .Shine, (spots + line - 1) / line, line, [words, px, light]) { return false }
+        if !launch(card, desk, .Air, (spots + line - 1) / line, line, [words, light]) { return false }
+        if !launch(card, desk, .Spread, rows, line, [words, light, 0]) { return false }
+        if !launch(card, desk, .Spread, columns, line, [words, light, 1]) { return false }
+    }
+    launch(card, desk, .Nodes, (spots + line - 1) / line, line, [words, light, nodes])
+        && launch(card, desk, .Finish, (w / 2 * (h / 2) + line - 1) / line, line, [words, px, nodes, read8(room + FINAL), read8(card + STEP)])
+        && Call.two(Cu.Mark.at(card), read8(room + FINISHED), read8(desk + FLOW)) == 0
+}
+
+/// Threads to a block, but where tiles are drawn: as many as there may be small
+/// pixels of light in a line.
+const LINE: u64 = 512

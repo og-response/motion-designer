@@ -1,0 +1,686 @@
+/// The finish of a frame: what a lens, a sensor and a hand in the edit add to
+/// a picture. It is laid on once a frame, after the blur of motion, so it costs
+/// the same however many moments a frame has. Light, shade, flash and the way
+/// into the colours of video come down to one thing: how much of a pixel's red,
+/// green and blue is taken and how much is added. That changes slowly over the
+/// frame, so it is worked out for every eighth row and column, and what lies
+/// between is on straight lines.
+namespace ovid
+
+@derive(Copy)
+pub struct Look {
+    /// How much of the bright parts spills over what is around them, and how
+    /// far, in pixels.
+    glow: f32 = 0.0
+    spread: f32 = 40.0
+    /// Red and blue drift apart by this many pixels at the left and right edge
+    /// of the frame, and less towards its middle, which stays sharp.
+    split: f32 = 0.0
+    /// Bands of the picture slip sideways by up to this many pixels.
+    tear: f32 = 0.0
+    /// 0 to 1: how far everything is on the way to `burn`.
+    flash: f32 = 0.0
+    burn: Color = Color { r: 1.0, g: 0.96, b: 0.9, a: 1.0 }
+    /// How much darker the corners are, 0 to 1.
+    shade: f32 = 0.0
+    /// How far grain moves a pixel, in steps of 255.
+    grain: f32 = 0.0
+}
+
+/// Lay `k` on the canvas. `n` is the number of the frame: grain and tears are
+/// others in each. `o` is room to work in.
+@overflow(wrap)
+pub fn Look.lay(k: Look, mut c: Canvas, n: u64, mut o: Room) {
+    if k.split <= 0.05 && k.tear < 1.0 && k.glow <= 0.002 && k.flash <= 0.002 && k.shade <= 0.002 && k.grain <= 0.05 { return }
+    let shines = k.begin(mut c, n, mut o)
+    if o.copy.len() != c.px.len() { o.copy = Vec.filled<u32>(c.px.len(), 0u32) }
+    let parts = [Part { r: 1.0, g: 0.0, b: 0.0, add: 0.0 }, Part { r: 0.0, g: 1.0, b: 0.0, add: 0.0 }, Part { r: 0.0, g: 0.0, b: 1.0, add: 0.0 }]
+    for y in 0..c.h {
+        if y % COARSE == 0 { k.band(c.h, y / COARSE, shines, parts, [1.0, 1.0, 1.0], mut o) }
+        let grit = k.grit(y, n / 2, 1.0, o)
+        for q in 0u64..3 {
+            o.take(q, 0, y % COARSE * 2 + 1)
+            o.full(c, y, grit)
+            join_part(o.packed, q, mut o.copy[y * c.w..(y + 1) * c.w])
+        }
+    }
+    std.mem.swap(mut o.copy, mut c.px)
+    for i in 0..c.flat.len() { c.flat[i] = MIXED }
+}
+
+/// Put red, green or blue into pixels, red first.
+@overflow(wrap)
+fn join_part(v: [i32], q: u64, mut px: [u32]) {
+    if q == 0 { std.slice.fill(mut px, 0xFF000000) }
+    let shift = 16 - 8 * q.to_u32()
+    for x in 0..std.num.min(v.len(), px.len()) { px[x] |= v[x].to_u32() << shift }
+}
+
+/// The canvas with `k` on it as a picture in 4:2:0, BT.709, studio range. Past
+/// the frame's edge its last pixels go on to fill the last blocks. Tears and
+/// parted colours stay on the canvas, the rest leaves it as it was.
+@overflow(wrap)
+pub fn Look.develop(k: Look, mut c: Canvas, n: u64, mut o: Room, mut p: ovid.h264.Picture) {
+    let shines = k.begin(mut c, n, mut o)
+    let s = p.step
+    let half = s / 2
+    let (w, h) = (c.w, c.h)
+    let bright = Part { r: 0.2126 * LUMA, g: 0.7152 * LUMA, b: 0.0722 * LUMA, add: 16.0 }
+    // Colour is how far blue and red are from the brightness.
+    let (u, v) = (COLOUR / 1.8556, COLOUR / 1.5748)
+    let blue = Part { r: -0.2126 * u, g: -0.7152 * u, b: 0.9278 * u, add: 128.5 }
+    let red = Part { r: 0.7874 * v, g: -0.7152 * v, b: -0.0722 * v, add: 128.5 }
+    for y in 0..h {
+        if y % COARSE == 0 { k.band(h, y / COARSE, shines, [bright, blue, red], [1.0, 4.0, 4.0], mut o) }
+        o.take(0, 0, y % COARSE * 2 + 1)
+        o.full(c, y, k.grit(y, n / 2, LUMA, o))
+        narrow(o.packed, mut p.y[y * s..y * s + w])
+        if y % 2 == 1 {
+            o.take(1, 0, y % COARSE * 2)
+            o.take(2, 1, y % COARSE * 2)
+            let at = y / 2 * half
+            o.halves(mut c, y - 1, mut p.u[at..at + w / 2], mut p.v[at..at + w / 2])
+        }
+    }
+    extend(mut p.y, s, p.rows, w, h)
+    extend(mut p.u, half, p.rows / 2, w / 2, h / 2)
+    extend(mut p.v, half, p.rows / 2, w / 2, h / 2)
+}
+
+/// One number of a finished pixel: how much of red, green and blue it takes,
+/// and what is added.
+@derive(Copy)
+struct Part { r: f32, g: f32, b: f32, add: f32 }
+
+/// Pixels of noise, a power of two: every row begins at another.
+const NOISY: u64 = 32768
+
+/// What the finish works in, kept from frame to frame.
+pub struct Room {
+    /// The width, up to a whole number of eights.
+    wide: u64
+    copy: Vec<u32>
+    /// For every eighth column of a row: how much is kept of red, green and
+    /// blue, and how much is added to each.
+    line: Vec<f32>
+    /// What three parts take of red, green and blue, and add, above a band of
+    /// eight rows and below it.
+    upper: Vec<f32>
+    lower: Vec<f32>
+    /// The same of up to two parts in the row in work.
+    taken: Vec<f32>
+    /// How far such a column is from the middle, 0 to 1, squared.
+    across: Vec<f32>
+    packed: Vec<i32>
+    /// Bright parts of the frame at an eighth and a sixteenth of its size, four
+    /// numbers to a pixel.
+    near: Vec<f32>
+    far: Vec<f32>
+    spare: Vec<f32>
+    /// Grain, -1 to 1, near 0 the most.
+    grain: Vec<f32>
+    /// Where the columns of red and of blue come from, when they part.
+    red: Vec<u32>
+    blue: Vec<u32>
+    red_rows: Vec<u32>
+    blue_rows: Vec<u32>
+}
+
+pub fn Room.new() -> Room {
+    Room {
+        wide: 0, copy: Vec.new<u32>(), line: Vec.new<f32>(), upper: Vec.new<f32>(), lower: Vec.new<f32>(), taken: Vec.new<f32>(), across: Vec.new<f32>(), packed: Vec.new<i32>()
+        near: Vec.new<f32>(), far: Vec.new<f32>(), spare: Vec.new<f32>(), grain: Vec.new<f32>()
+        red: Vec.new<u32>(), blue: Vec.new<u32>(), red_rows: Vec.new<u32>(), blue_rows: Vec.new<u32>()
+    }
+}
+
+/// Where the grain of a row begins.
+@overflow(wrap)
+fn noise_at(n: u64, y: u64) -> u64 {
+    let s = (n * 0x9E3779B97F4A7C15 + y + 0x51ED270B) * 0xD6E8FEB86659FD93
+    s ^= s >> 32
+    s *= 0xD6E8FEB86659FD93
+    (s >> 40) % NOISY
+}
+
+/// How many eighth columns there are in a row's pieces, and more past the last.
+@inline(always) @overflow(wrap)
+fn Room.nodes(o: Room) -> u64 { ((o.wide + PIECE - 1) / PIECE + 1) * (PIECE / COARSE) }
+
+@overflow(wrap)
+fn Room.fit(mut o: Room, w: u64) {
+    let wide = (w + 7) / 8 * 8
+    if o.wide == wide { return }
+    o.wide = wide
+    o.packed = Vec.filled<i32>(wide + 8, 0i32)
+    o.line = Vec.filled<f32>(o.nodes() * 6, 0.0f32)
+    o.upper = Vec.filled<f32>(o.nodes() * 12, 0.0f32)
+    o.lower = o.upper.clone()
+    o.taken = Vec.filled<f32>(o.nodes() * 8, 0.0f32)
+    o.across = Vec.with_capacity<f32>(o.nodes())
+    for i in 0..o.nodes() { let u = (i * COARSE).to_f32() / w.to_f32() * 2.0 - 1.0; o.across.push(u * u) }
+    o.grain = noise(NOISY + wide)
+}
+
+/// `n` numbers of noise, -1 to 1, always the same.
+@overflow(wrap)
+fn noise(n: u64) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(n)
+    let s: u64 = 0x9E3779B97F4A7C15
+    for _i in 0..n {
+        s ^= s << 13
+        s ^= s >> 7
+        s ^= s << 17
+        // Two dice make values near zero the likeliest.
+        out.push((((s >> 20) & 255) + ((s >> 40) & 255)).to_f32() / 255.0 - 1.0)
+    }
+    out
+}
+
+/// What a frame needs before its first row: tears, the light, and where
+/// colours part. Says whether there is any light.
+fn Look.begin(k: Look, mut c: Canvas, n: u64, mut o: Room) -> bool {
+    c.land()
+    o.fit(c.w)
+    if k.tear >= 1.0 {
+        c.settle()
+        o.copy = c.px.clone()
+        tear(o.copy, mut c.px, c.w, c.h, k.tear, n)
+    }
+    let shines = k.glow > 0.002 && gather_light(mut c, k.glow, k.reach(), mut o)
+    if k.split > 0.05 {
+        c.settle()
+        let part = k.split / (c.w.to_f32() * 0.5)
+        places(c.w, 1.0 - part, mut o.red)
+        places(c.w, 1.0 + part, mut o.blue)
+        places(c.h, 1.0 - part, mut o.red_rows)
+        places(c.h, 1.0 + part, mut o.blue_rows)
+        if o.copy.len() != c.px.len() { o.copy = Vec.filled<u32>(c.px.len(), 0u32) }
+        for y in 0..c.h {
+            let at = y * c.w
+            for x in 0..c.w { o.copy[at + x] = c.px[at + x] & 0xFF00FF00 }
+            part_row(c.px, c.w, o.red_rows[y], o.red, 16, mut o.copy[at..at + c.w])
+            part_row(c.px, c.w, o.blue_rows[y], o.blue, 0, mut o.copy[at..at + c.w])
+        }
+        std.mem.swap(mut o.copy, mut c.px)
+    }
+    shines
+}
+
+/// What is added before a number is cut to a whole one, by column: a half, or
+/// where slow changes would show bands and no grain hides them, more and less
+/// by turns.
+fn Look.up(k: Look, y: u64) -> [f32; 8] {
+    let out: [f32; 8] = [0.5; 8]
+    if k.dithers() { for i in 0u64..8 { out[i] = (TILE[(y % 8) * 8 + i].to_f32() + 0.5) / 64.0 } }
+    out
+}
+
+/// Whether slow changes would show and no grain hides them.
+fn Look.dithers(k: Look) -> bool { k.grain < 0.5 && (k.glow > 0.002 || k.shade > 0.002) }
+
+/// How wide the boxes are that spread the light, to each side, in its own
+/// pixels.
+fn Look.reach(k: Look) -> u64 { std.num.max((k.spread / COARSE.to_f32()).round().to_u64(), 1) }
+
+/// What is added to the pixels of a row to hide steps: grain that begins at
+/// `from`, so strong, and what decides which way a number is rounded.
+@derive(Copy)
+struct Grit { from: u64, much: f32, up: [f32; 8] }
+
+fn Look.grit(k: Look, y: u64, n: u64, scale: f32, o: Room) -> Grit { Grit { from: noise_at(n, y), much: k.grain * scale, up: k.up(y) } }
+
+/// Make ready for band `j` of eight rows: what `parts` take and add above it and
+/// below. Each takes it from the sum of `many` pixels.
+@overflow(wrap)
+fn Look.band(k: Look, h: u64, j: u64, shines: bool, parts: [Part; 3], many: [f32; 3], mut o: Room) {
+    if j == 0 { k.line(h, 0, shines, parts, many, mut o) }
+    std.mem.swap(mut o.upper, mut o.lower)
+    k.line(h, j + 1, shines, parts, many, mut o)
+}
+
+/// Work out for every eighth column what light, shade and flash do to pixels at
+/// the top of band `j`, and with it what the parts take and add. It is kept in
+/// `lower`.
+@overflow(wrap)
+fn Look.line(k: Look, h: u64, j: u64, shines: bool, parts: [Part; 3], many: [f32; 3], mut o: Room) {
+    let n = o.nodes()
+    let f = std.f32.clamp(k.flash, 0.0, 1.0)
+    let up = (j * COARSE).to_f32() / h.to_f32() * 2.0 - 1.0
+    let down = up * up
+    let cw = (o.wide + COARSE - 1) / COARSE + 1
+    let burn = [k.burn.r * 255.0 * f, k.burn.g * 255.0 * f, k.burn.b * 255.0 * f]
+    for q in 0u64..3 {
+        let add = (q + 3) * n
+        std.slice.fill(mut o.line[add..add + n], 0.0)
+        if shines {
+            // It lies half way between two rows of the light.
+            let (a, b) = ((std.num.max(j, 1) - 1) * 3 + q, std.num.min(j, (h + COARSE - 1) / COARSE) * 3 + q)
+            light_line(o.near[a * cw..(a + 1) * cw], o.near[b * cw..(b + 1) * cw], mut o.line[add..add + cw])
+        }
+        for i in 0..n {
+            let far = (o.across[i] + down) * 0.5
+            let less = (1.0 - k.shade * far * far) * (1.0 - f)
+            // The brighter a pixel is, the less light it takes.
+            let light = o.line[add + i]
+            o.line[q * n + i] = less * (1.0 - light * (1.0 / 255.0))
+            o.line[add + i] = less * light + burn[q]
+        }
+    }
+    for q in 0u64..3 {
+        let p = parts[q]
+        let of = [p.r / many[q], p.g / many[q], p.b / many[q]]
+        for i in 0u64..3 { let to = (q * 4 + i) * n; times(o.line[i * n..(i + 1) * n], of[i], mut o.lower[to..to + n]) }
+        let to = (q * 4 + 3) * n
+        sums(o.line[3 * n..6 * n], p, mut o.lower[to..to + n])
+    }
+}
+
+/// The light at every eighth column between two rows of small pixels. Such a
+/// column lies half way between two of them as well.
+@overflow(wrap)
+fn light_line(a: [f32], b: [f32], mut out: [f32]) {
+    out[0] = (a[0] + b[0]) * 0.5
+    for i in 1..out.len() { out[i] = (a[i - 1] + a[i] + b[i - 1] + b[i]) * 0.25 }
+}
+
+@overflow(wrap)
+fn times(v: [f32], by: f32, mut out: [f32]) { for x in 0..std.num.min(v.len(), out.len()) { out[x] = v[x] * by } }
+
+/// What a part adds, from what is added to red, green and blue.
+@overflow(wrap)
+fn sums(v: [f32], p: Part, mut out: [f32]) {
+    let n = out.len()
+    let (r, g, b) = (v[0..n], v[n..2 * n], v[2 * n..3 * n])
+    for x in 0..n { out[x] = r[x] * p.r + g[x] * p.g + b[x] * p.b + p.add }
+}
+
+/// Bring part `p` for the row that is `at` sixteenths down its band to place `q`,
+/// 0 or 1, in `taken`.
+fn Room.take(mut o: Room, p: u64, q: u64, at: u64) {
+    let n = 4 * o.nodes()
+    mixed(o.upper[p * n..(p + 1) * n], o.lower[p * n..(p + 1) * n], at.to_f32() / 16.0, mut o.taken[q * n..(q + 1) * n])
+}
+
+@overflow(wrap)
+fn mixed(a: [f32], b: [f32], t: f32, mut out: [f32]) {
+    let n = std.num.min(out.len(), std.num.min(a.len(), b.len()))
+    for i in 0..n { out[i] = a[i] + (b[i] - a[i]) * t }
+}
+
+/// Part 0 of all pixels of row `y`, as whole numbers in `packed`.
+@overflow(wrap)
+fn Room.full(mut o: Room, c: Canvas, y: u64, t: Grit) {
+    let n = o.nodes()
+    let (kr, kg, kb, ka) = (o.taken[0..n], o.taken[n..2 * n], o.taken[2 * n..3 * n], o.taken[3 * n..4 * n])
+    let grain = o.grain[t.from..t.from + o.wide]
+    let (much, up) = (all(t.much), std.simd.f32x8.from_array(t.up))
+    let steps = std.simd.f32x8.from_array([0.0625, 0.1875, 0.3125, 0.4375, 0.5625, 0.6875, 0.8125, 0.9375])
+    let low = bits(255)
+    for p in 0..c.pieces {
+        let from = p * PIECE
+        let end = std.num.min(from + PIECE, c.w)
+        let v = c.flat[y * c.pieces + p]
+        let x = from
+        if v != MIXED {
+            let (r, g, b) = (((v >> 16) & 255).to_f32(), ((v >> 8) & 255).to_f32(), (v & 255).to_f32())
+            let was = kr[from / 8] * r + kg[from / 8] * g + kb[from / 8] * b + ka[from / 8]
+            while x < end {
+                let i = x / 8 + 1
+                let next = kr[i] * r + kg[i] * g + kb[i] * b + ka[i]
+                let light = all(was) + all(next - was) * steps + std.simd.f32x8.load_slice(grain, x) * much + up
+                std.simd.i32x8.store_slice(whole(light), mut o.packed, x)
+                was = next
+                x += 8
+            }
+            continue
+        }
+        let at = y * c.w
+        while x < end {
+            let i = x / 8
+            let q = if x + 8 <= end { std.simd.u32x8.load_slice(c.px, at + x) } else {
+                let last: [u32; 8] = [0u32; 8]
+                for k in x..end { last[k - x] = c.px[at + k] }
+                std.simd.u32x8.from_array(last)
+            }
+            let r = std.simd.u32x8.to_f32((q >> bits(16)) & low) * (all(kr[i]) + all(kr[i + 1] - kr[i]) * steps)
+            let g = std.simd.u32x8.to_f32((q >> bits(8)) & low) * (all(kg[i]) + all(kg[i + 1] - kg[i]) * steps)
+            let b = std.simd.u32x8.to_f32(q & low) * (all(kb[i]) + all(kb[i + 1] - kb[i]) * steps)
+            let light = r + g + b + all(ka[i]) + all(ka[i + 1] - ka[i]) * steps + std.simd.f32x8.load_slice(grain, x) * much + up
+            std.simd.i32x8.store_slice(whole(light), mut o.packed, x)
+            x += 8
+        }
+    }
+}
+
+/// Numbers cut to whole ones from 0 to 255.
+@inline(always)
+fn whole(v: simd<f32, 8>) -> simd<i32, 8> { std.simd.f32x8.to_i32(std.simd.f32x8.clamp(v, 0.0, 255.0)) }
+
+/// Parts 0 and 1 of rows `y` and `y + 1`, a number for every four pixels.
+@overflow(wrap)
+fn Room.halves(o: Room, mut c: Canvas, y: u64, mut first: [u8], mut second: [u8]) {
+    let n = o.nodes()
+    let steps = std.simd.f32x4.from_array([0.125, 0.375, 0.625, 0.875])
+    let out: [i32; 64] = [0i32; 64]
+    let rb: [u32; 32] = [0u32; 32]
+    let gg: [u32; 32] = [0u32; 32]
+    let low = std.simd.u32x4.splat(0xFFFF)
+    for p in 0..c.pieces {
+        let from = p * PIECE
+        let long = std.num.min(c.w - from, PIECE)
+        let (a, b) = (y * c.pieces + p, (y + 1) * c.pieces + p)
+        let v = c.flat[a]
+        let even = v != MIXED && v == c.flat[b]
+        if !even {
+            fill_piece(mut c.px, mut c.flat, a, y * c.w + from, long)
+            fill_piece(mut c.px, mut c.flat, b, (y + 1) * c.w + from, long)
+            four(c.px[y * c.w + from..y * c.w + from + long], c.px[(y + 1) * c.w + from..(y + 1) * c.w + from + long], mut rb, mut gg)
+        }
+        for q in 0u64..2 {
+            let base = q * 4 * n + from / 8
+            let k = o.taken[base..base + 3 * n + 9]
+            if even {
+                let (r, g, b) = (((v >> 16) & 255).to_f32() * 4.0, ((v >> 8) & 255).to_f32() * 4.0, (v & 255).to_f32() * 4.0)
+                let was = k[0] * r + k[n] * g + k[2 * n] * b + k[3 * n]
+                for i in 0u64..8 {
+                    let next = k[i + 1] * r + k[n + i + 1] * g + k[2 * n + i + 1] * b + k[3 * n + i + 1]
+                    std.simd.i32x4.store_slice(std.simd.f32x4.to_i32(std.simd.f32x4.splat(was) + std.simd.f32x4.splat(next - was) * steps), mut out, q * 32 + i * 4)
+                    was = next
+                }
+                continue
+            }
+            for i in 0u64..8 {
+                let both = std.simd.u32x4.load_slice(rb, i * 4)
+                let r = std.simd.u32x4.to_f32(both >> std.simd.u32x4.splat(16)) * (std.simd.f32x4.splat(k[i]) + std.simd.f32x4.splat(k[i + 1] - k[i]) * steps)
+                let g = std.simd.u32x4.to_f32(std.simd.u32x4.load_slice(gg, i * 4)) * (std.simd.f32x4.splat(k[n + i]) + std.simd.f32x4.splat(k[n + i + 1] - k[n + i]) * steps)
+                let b = std.simd.u32x4.to_f32(both & low) * (std.simd.f32x4.splat(k[2 * n + i]) + std.simd.f32x4.splat(k[2 * n + i + 1] - k[2 * n + i]) * steps)
+                let add = std.simd.f32x4.splat(k[3 * n + i]) + std.simd.f32x4.splat(k[3 * n + i + 1] - k[3 * n + i]) * steps
+                std.simd.i32x4.store_slice(std.simd.f32x4.to_i32(r + g + b + add), mut out, q * 32 + i * 4)
+            }
+        }
+        let (at, m) = (from / 2, long / 2)
+        for i in 0..m { first[at + i] = out[i].to_u8() }
+        for i in 0..m { second[at + i] = out[32 + i].to_u8() }
+    }
+}
+
+/// The sums of two by two pixels: red and blue together, and green.
+@inline(always) @overflow(wrap)
+fn four(a: [u32], b: [u32], mut rb: [u32], mut g: [u32]) {
+    for i in 0..std.num.min(a.len() / 2, 32) {
+        let (p, q, r, s) = (a[2 * i], a[2 * i + 1], b[2 * i], b[2 * i + 1])
+        rb[i] = (p & 0xFF00FF) + (q & 0xFF00FF) + (r & 0xFF00FF) + (s & 0xFF00FF)
+        g[i] = ((p >> 8) & 255) + ((q >> 8) & 255) + ((r >> 8) & 255) + ((s >> 8) & 255)
+    }
+}
+
+/// How far a step of brightness and one of colour go in studio range.
+const LUMA: f32 = 219.0 / 255.0
+const COLOUR: f32 = 224.0 / 255.0
+
+/// One part of a row that comes from places between the pixels: `row` and
+/// each of `from` have 8 bits behind the point.
+@overflow(wrap)
+fn part_row(px: [u32], w: u64, row: u32, from: [u32], shift: u32, mut out: [u32]) {
+    let line = px[(row >> 8).to_u64() * w..((row >> 8).to_u64() + 1) * w]
+    for x in 0..w {
+        let p = (from[x] >> 8).to_u64()
+        let k = from[x] & 255
+        let a = (line[p] >> shift) & 255
+        let b = (line[std.num.min(p + 1, w - 1)] >> shift) & 255
+        out[x] |= ((a * (256 - k) + b * k + 128) >> 8) << shift
+    }
+}
+
+fn places(n: u64, k: f32, mut out: Vec<u32>) {
+    let mid = (n.to_f32() - 1.0) * 0.5
+    out.clear()
+    for i in 0..n { out.push((std.f32.clamp(mid + (i.to_f32() - mid) * k, 0.0, n.to_f32() - 1.0) * 256.0).to_u32()) }
+}
+
+@overflow(wrap)
+fn narrow(v: [i32], mut out: [u8]) { for i in 0..std.num.min(v.len(), out.len()) { out[i] = v[i].to_u8() } }
+
+fn extend(mut p: [u8], step: u64, rows: u64, w: u64, h: u64) {
+    for y in 0..h {
+        let v = p[y * step + w - 1]
+        for x in w..step { p[y * step + x] = v }
+    }
+    for y in h..rows { for x in 0..step { p[y * step + x] = p[(h - 1) * step + x] } }
+}
+
+// ---- Light ----
+
+/// Pixels to a side of one of the light's own.
+const COARSE: u64 = 8
+
+/// Gather the light of the bright parts into `near`: a bright edge from a
+/// picture an eighth of the size, and a wide air from one half of that, where a
+/// wide blur is cheap and nothing of it is lost. False if nothing shines.
+@overflow(wrap)
+fn gather_light(mut c: Canvas, much: f32, r: u64, mut o: Room) -> bool {
+    // A column more at the right and a row below, to read between two.
+    let cw = (c.w + COARSE - 1) / COARSE
+    let ch = (c.h + COARSE - 1) / COARSE
+    let row = (cw + 1) * 4
+    if o.near.len() != row * (ch + 1) { o.near = Vec.filled<f32>(row * (ch + 1), 0.0f32); o.spare = o.near.clone() }
+    std.slice.fill(mut o.near, 0.0)
+    let any = false
+    let y: u64 = 0
+    while y < c.h {
+        // Two rows at a time. A last one alone counts twice.
+        let next = std.num.min(y + 1, c.h - 1)
+        for p in 0..c.pieces {
+            let (i, j) = (y * c.pieces + p, next * c.pieces + p)
+            let v = c.flat[i]
+            let from = p * PIECE
+            let n = std.num.min(c.w - from, PIECE)
+            let at = y / COARSE * row + p * (PIECE / COARSE) * 4
+            if v != MIXED && v == c.flat[j] {
+                // Nothing below a third shines.
+                if std.num.max((v >> 16) & 255, std.num.max((v >> 8) & 255, v & 255)) <= 85 { continue }
+                any = true
+                let (r, g, b) = shone(v)
+                for q in 0..n { let e = at + q / COARSE * 4; o.near[e] = o.near[e] + 2.0 * r; o.near[e + 1] = o.near[e + 1] + 2.0 * g; o.near[e + 2] = o.near[e + 2] + 2.0 * b }
+                continue
+            }
+            fill_piece(mut c.px, mut c.flat, i, y * c.w + from, n)
+            fill_piece(mut c.px, mut c.flat, j, next * c.w + from, n)
+            if shine_of(c.px[y * c.w + from..y * c.w + from + n], c.px[next * c.w + from..next * c.w + from + n], mut o.near[at..at + (n + COARSE - 1) / COARSE * 4]) { any = true }
+        }
+        y += 2
+    }
+    if !any { return false }
+    // Half the size again for the wide air.
+    let (fw, fh) = (cw / 2 + 1, ch / 2 + 1)
+    let frow = (fw + 1) * 4
+    if o.far.len() != frow * (fh + 1) { o.far = Vec.filled<f32>(frow * (fh + 1), 0.0f32) }
+    std.slice.fill(mut o.far, 0.0)
+    for y in 0..ch { for x in 0..cw { for q in 0u64..3 { let e = y / 2 * frow + x / 2 * 4 + q; o.far[e] = o.far[e] + o.near[y * row + x * 4 + q] * 0.25 } } }
+    // Three boxes make a bell.
+    for _i in 0..3 { box(mut o.near, mut o.spare, cw + 1, ch + 1, r) }
+    for _i in 0..3 { box(mut o.far, mut o.spare, fw + 1, fh + 1, r * 2) }
+    // Together, each colour of a row by itself.
+    let scale = much / (COARSE * COARSE).to_f32()
+    std.mem.swap(mut o.near, mut o.spare)
+    for y in 0..ch + 1 {
+        for x in 0..cw + 1 {
+            // The middle of a small pixel lies a quarter off a large one's.
+            let (u, v) = (std.f32.max(x.to_f32() * 0.5 - 0.25, 0.0), std.f32.max(y.to_f32() * 0.5 - 0.25, 0.0))
+            let (i, j) = (std.num.min(u.to_u64(), fw - 1), std.num.min(v.to_u64(), fh - 1))
+            let (s, t) = (u - i.to_f32(), v - j.to_f32())
+            let e = j * frow + i * 4
+            let (a, b) = (std.simd.f32x4.load_slice(o.far, e), std.simd.f32x4.load_slice(o.far, e + frow))
+            let (l, r) = (std.simd.f32x4.splat(s), std.simd.f32x4.splat(t))
+            let above = a + (std.simd.f32x4.load_slice(o.far, e + 4) - a) * l
+            let below = b + (std.simd.f32x4.load_slice(o.far, e + frow + 4) - b) * l
+            let air = above + (below - above) * r
+            let v4 = std.simd.f32x4.to_array(std.simd.f32x4.load_slice(o.spare, y * row + x * 4) * std.simd.f32x4.splat(0.55 * scale) + air * std.simd.f32x4.splat(0.45 * scale))
+            for q in 0u64..3 { o.near[(y * 3 + q) * (cw + 1) + x] = v4[q] }
+        }
+    }
+    true
+}
+
+/// The light of one pixel.
+@inline(always) @overflow(wrap)
+fn shone(p: u32) -> (f32, f32, f32) {
+    let (r, g, b) = (((p >> 16) & 255).to_i32().to_f32(), ((p >> 8) & 255).to_i32().to_f32(), (p & 255).to_i32().to_f32())
+    let top = more(r, more(g, b))
+    // It rises evenly from a third on.
+    let k = more(top - 85.0, 0.0) / (170.0 * more(top, 1.0))
+    (k * r * r, k * g * g, k * b * b)
+}
+
+/// Add the light of a piece of two rows to the small pixels it falls in. Says
+/// whether there is any.
+@overflow(wrap)
+fn shine_of(one: [u32], two: [u32], mut out: [f32]) -> bool {
+    let low = bits(255)
+    let any = false
+    let i: u64 = 0
+    let n = std.num.min(one.len(), two.len())
+    while i + 8 <= n {
+        // The mean of the two.
+        let (p, q) = (std.simd.u32x8.load_slice(one, i), std.simd.u32x8.load_slice(two, i))
+        let m = (p & q) + (((p ^ q) & bits(0xFEFEFEFE)) >> bits(1))
+        let r = std.simd.u32x8.to_f32((m >> bits(16)) & low)
+        let g = std.simd.u32x8.to_f32((m >> bits(8)) & low)
+        let b = std.simd.u32x8.to_f32(m & low)
+        let top = std.simd.f32x8.max(r, std.simd.f32x8.max(g, b))
+        if std.simd.boolx8.any(top > all(85.0)) {
+            any = true
+            let k = std.simd.f32x8.max(top - all(85.0), all(0.0)) / (std.simd.f32x8.max(top, all(1.0)) * all(85.0))
+            out[i / 2] = out[i / 2] + std.simd.f32x8.reduce_add(k * r * r)
+            out[i / 2 + 1] = out[i / 2 + 1] + std.simd.f32x8.reduce_add(k * g * g)
+            out[i / 2 + 2] = out[i / 2 + 2] + std.simd.f32x8.reduce_add(k * b * b)
+        }
+        i += 8
+    }
+    while i < n {
+        let (r, g, b) = shone((one[i] & two[i]) + (((one[i] ^ two[i]) & 0xFEFEFEFE) >> 1))
+        if r + g + b > 0.0 { any = true }
+        let e = i / COARSE * 4
+        out[e] = out[e] + 2.0 * r
+        out[e + 1] = out[e + 1] + 2.0 * g
+        out[e + 2] = out[e + 2] + 2.0 * b
+        i += 1
+    }
+    any
+}
+
+/// The mean of 2 r + 1 pixels along rows, then along columns, four numbers to
+/// a pixel. Outside is dark.
+@overflow(wrap)
+fn box(mut px: [f32], mut room: [f32], w: u64, h: u64, r: u64) {
+    let k = std.simd.f32x4.splat(1.0 / (2 * r + 1).to_f32())
+    for y in 0..h {
+        let from = px[y * w * 4..(y + 1) * w * 4]
+        let sum = std.simd.f32x4.splat(0.0)
+        for x in 0..std.num.min(r, w) { sum = sum + std.simd.f32x4.load_slice(from, x * 4) }
+        for x in 0..w {
+            if x + r < w { sum = sum + std.simd.f32x4.load_slice(from, (x + r) * 4) }
+            if x > r { sum = sum - std.simd.f32x4.load_slice(from, (x - r - 1) * 4) }
+            std.simd.f32x4.store_slice(sum * k, mut room, (y * w + x) * 4)
+        }
+    }
+    let row = w * 4
+    let scale = 1.0 / (2 * r + 1).to_f32()
+    let sum = Vec.filled<f32>(row, 0.0f32)
+    for y in 0..std.num.min(r, h) { for i in 0..row { sum[i] = sum[i] + room[y * row + i] } }
+    for y in 0..h {
+        if y + r < h { let a = room[(y + r) * row..(y + r + 1) * row]; for i in 0..row { sum[i] = sum[i] + a[i] } }
+        if y > r { let a = room[(y - r - 1) * row..(y - r) * row]; for i in 0..row { sum[i] = sum[i] - a[i] } }
+        let to = y * row
+        for i in 0..row { px[to + i] = more(sum[i] * scale, 0.0) }
+    }
+}
+
+/// How far each row slips to the right. They go in bands, and most of them stay.
+@overflow(wrap)
+fn slip(mut rows: [i32], w: u64, most: f32, n: u64) {
+    let h = rows.len()
+    let y: u64 = 0
+    let i: u64 = 0
+    while y < h {
+        let seed = n * 1009 + i * 7
+        let tall = 8 + (chance(seed) * chance(seed + 1) * h.to_f32() * 0.3).to_u64()
+        let to = std.num.min(y + tall, h)
+        if chance(seed + 2) < 0.45 {
+            let by = (chance(seed + 3) * 2.0 - 1.0) * most
+            let d = std.num.min(std.f32.abs(by).to_u64(), w - 1).to_i32()
+            for r in y..to { rows[r] = if by >= 0.0 { d } else { -d } }
+        }
+        y = to
+        i += 1
+    }
+}
+
+/// Slip bands of rows. What slips out on one side comes back in on the other.
+@overflow(wrap)
+fn tear(from: [u32], mut px: [u32], w: u64, h: u64, most: f32, n: u64) {
+    let rows = Vec.filled<i32>(h, 0i32)
+    slip(mut rows, w, most, n)
+    for r in 0..h {
+        if rows[r] == 0 { continue }
+        let d = if rows[r] > 0 { rows[r].to_u64() } else { w - (-rows[r]).to_u64() }
+        let a = from[r * w..(r + 1) * w]
+        let _ = std.slice.copy_from(mut px[r * w + d..(r + 1) * w], a[0..w - d])
+        let _ = std.slice.copy_from(mut px[r * w..r * w + d], a[w - d..w])
+    }
+}
+
+test "a look adds light only where it should" {
+    let (w, h) = (128u64, 96u64)
+    let c = Canvas.new(w, h)
+    let o = Room.new()
+    // Nothing asked for, nothing changed.
+    c.clear(gray(0.0))
+    c.settle()
+    c.px[40 * w + 60] = 0xFF804020
+    Look {}.lay(mut c, 3, mut o)
+    assert c.px[40 * w + 60] == 0xFF804020 && c.px[0] == 0xFF000000
+    // A bright square lights the dark next to it, more so when nearer.
+    c.clear(gray(0.0))
+    c.fill(rect(56.0, 40.0, 16.0, 16.0), flat(gray(1.0)))
+    Look { glow: 1.0, spread: 8.0 }.lay(mut c, 3, mut o)
+    assert c.px[48 * w + 64] == 0xFFFFFFFF
+    let near = c.px[48 * w + 78] & 255
+    let far = c.px[48 * w + 100] & 255
+    assert near > 15 && near < 200 && far < near / 2
+    // A whole flash is one colour.
+    Look { flash: 1.0, burn: hex(0xFF8000) }.lay(mut c, 3, mut o)
+    for p in c.px { assert p == 0xFFFF8000 }
+}
+
+test "colours part at the edges and meet in the middle" {
+    let w: u64 = 200
+    let c = Canvas.new(w, 40)
+    c.clear(gray(0.0))
+    for x in [20.0f32, 100.0, 180.0] { c.fill(rect(x, 0.0, 4.0, 40.0), flat(gray(1.0))) }
+    Look { split: 10.0 }.lay(mut c, 0, mut Room.new())
+    let row = 20 * w
+    // Green stays. Red has gone outwards, and blue inwards.
+    assert c.px[row + 181] >> 8 & 255 == 255 && c.px[row + 181] >> 16 & 255 == 0
+    assert c.px[row + 190] >> 16 & 255 > 100 && c.px[row + 174] & 255 > 100
+    assert c.px[row + 101] == 0xFFFFFFFF
+}
+
+test "a picture has the colours of video" {
+    let c = Canvas.new(40, 20)
+    let p = ovid.h264.Picture.new(40, 20)
+    // White, black, and BT.709's red, in studio range.
+    for (v, y, u, r) in [(0xFFFFFFu32, 235u8, 128u8, 128u8), (0u32, 16, 128, 128), (0xFF0000, 63, 102, 240), (0x0000FF, 32, 240, 118)] {
+        c.clear(hex(v))
+        Look {}.develop(mut c, 0, mut Room.new(), mut p)
+        assert p.y[0] == y && p.y[p.step * p.rows - 1] == y && p.u[0] == u && p.v[25] == r
+    }
+    // Half a flash of red on black and on a line is half of BT.709's red.
+    c.clear(gray(0.0))
+    c.fill(rect(0.0, 4.0, 40.0, 1.0), flat(gray(0.02)))
+    Look { flash: 0.5, burn: hex(0xFF0000) }.develop(mut c, 0, mut Room.new(), mut p)
+    for y in [0u64, 2] { assert near(p.y[2 * y * p.step + 9], 40) && near(p.u[y * p.step / 2 + 9], 115) && near(p.v[y * p.step / 2 + 9], 184) }
+}
+
+fn near(a: u8, b: i32) -> bool { std.i32.abs(a.to_i32() - b) <= 1 }
