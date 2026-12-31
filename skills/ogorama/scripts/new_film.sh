@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|overlay|cover]" >&2; exit 2; fi
+if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|photoreal|overlay|cover]" >&2; exit 2; fi
 dir="$1"
 kind="${2:-mobile}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$kind" in
-  mobile | desktop | story | blank | letters | blender | reel | street | overlay | cover) ;;
-  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, overlay or cover, not $kind" >&2; exit 2 ;;
+  mobile | desktop | story | blank | letters | blender | reel | street | photoreal | overlay | cover) ;;
+  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, overlay or cover, not $kind" >&2; exit 2 ;;
 esac
 if [ -d "$dir/src" ] && [ -n "$(ls -A "$dir/src")" ]; then
   echo "$dir/src is not empty; not overwriting it" >&2
   exit 1
+fi
+if [ "$kind" = photoreal ]; then                                    # a kit of its own: Blender draws every pixel, no page
+  mkdir -p "$dir"
+  cp -R "$here/../templates/photoreal/." "$dir/"
+  printf 'assets/\ncache/\nframes/\nclay2/\nout/\ncloud.ipynb\n' > "$dir/.gitignore"
+  echo "photoreal film started in $dir. Next: python $dir/assets.py list, then bash $dir/film.sh car"
+  exit 0
 fi
 mkdir -p "$dir/src" "$dir/audio" "$dir/out" "$dir/dist"
 cp -R "$here/../templates/shared/." "$dir/src/"

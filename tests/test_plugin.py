@@ -639,6 +639,60 @@ function apply(t) { showCut($.cut, t, CUT); }
         self.assertIn("plain JSON", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
 
 
+class PhotorealKit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("wood", "photoreal")
+
+    def test_the_kit_is_whole_and_every_file_parses(self):
+        files = sorted(self.folder.rglob("*.py"))
+        self.assertGreater(len(files), 15)
+        for file in files:
+            compile(file.read_text("utf-8"), str(file), "exec")
+        run("bash", "-n", self.folder / "film.sh")
+        run("bash", "-n", self.folder / "night/film.sh")
+        run("bash", "-n", self.folder / "day/film.sh")
+        for made in ["frames/", "cache/", "out/", "assets/"]:
+            self.assertIn(made, (self.folder / ".gitignore").read_text("utf-8"))
+
+    def test_the_guide_names_only_commands_the_kit_has(self):
+        guide = (SKILL / "reference/photoreal.md").read_text("utf-8")
+        parts = re.split(r"(?m)^## ", guide)
+        own = {name: next(part for part in parts if part.startswith(name.capitalize())) for name in ["night", "day"]}
+        texts = [(guide.replace(own["night"], "").replace(own["day"], ""), "film.sh")]
+        texts += [(text.replace(f"film.sh {name}", ""), f"{name}/film.sh") for name, text in own.items()]
+        for text, file in texts:
+            kit = (self.folder / file).read_text("utf-8")
+            for command in set(re.findall(r"(?<!new_)film\.sh ([a-z]+)", text)):
+                self.assertRegex(kit, rf"(?m)^  {command}\)", command)
+
+    @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
+    def test_the_day_follows_the_sun_and_ends_where_it_began(self):
+        folder = new_film("day", "photoreal")
+        run("bash", folder / "film.sh", "day")
+        for part in ["surf", "mats", "look", "nature", "day", "place", "shoot", "check"]:
+            self.assertTrue((folder / f"src/{part}.py").exists(), part)
+        code = "import sys; sys.path.insert(0, sys.argv[1]); from day import *; " \
+            "print(json.dumps([sun(12)[1], sun(0)[1], hour(BEATS - 1e-6) - 24 - hour(0), [lamp(r, 17.5) for r in ON], [lamp(r, 0) for r in ON]]))"
+        noon, midnight, seam, lit, dark = json.loads(run(sys.executable, "-B", "-c", "import json; " + code, folder / "src").stdout)
+        self.assertAlmostEqual(noon, 90 - 52 + 12, delta=.1)
+        self.assertLess(midnight, -18)
+        self.assertAlmostEqual(seam, 0, places=3)
+        self.assertEqual(lit, [1] * 6)
+        self.assertEqual(dark, [0] * 6)
+
+    @unittest.skipUnless(HAVE_NUMPY and find_blender(), "needs numpy and Blender")
+    def test_the_night_replaces_the_drive_and_its_flight_is_smooth(self):
+        folder = new_film("night", "photoreal")
+        run("bash", folder / "film.sh", "night")
+        self.assertIn("station.py", (folder / "film.sh").read_text("utf-8"))
+        for part in ["coupe", "racer", "surf", "look", "mats", "station", "fly", "beat"]:
+            self.assertTrue((folder / f"src/{part}.py").exists(), part)
+        said = run(sys.executable, "-B", folder / "src/fly.py").stdout
+        self.assertLess(int(re.search(r"TURN (\d+)", said)[1]), 30)
+        self.assertEqual(float(re.search(r"SEAM ([\d.]+)", said)[1]), 0)
+
+
 @unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
 class BlenderFilm(unittest.TestCase):
     @classmethod

@@ -12,6 +12,12 @@ every move to them, checks every frame in code and renders to MP4.
 Both are seamless loops, and all of it is computed: the cars, the worm, the shark, the town, the dust, the rain, the light and
 the sound. No downloaded models, no footage, no generated video.
 
+<a href="examples/ogo-24/preview.mp4"><img src="examples/ogo-24/poster.jpg" width="340" alt="OGO 24: a black car at a night filling station, its pink lamps on the concrete"></a> <a href="examples/one-day/preview.mp4"><img src="examples/one-day/poster.jpg" width="340" alt="One Day: a lit house by a lake at blue hour and its reflection"></a>
+
+[OGO 24](examples/ogo-24): one flight round a car at night, a new detail on every beat. And [One Day](examples/one-day): a
+house by a lake from dawn to dawn, with the sun where it really stands at every hour. Both are examples of the photoreal
+route.
+
 Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No
 video tools, no packages, no model downloads. Only the 3D films need one more program, Blender.
 
@@ -168,12 +174,12 @@ does them: small items floating in a dark void, purple gradients, everything fad
 skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
   reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup
-  templates/     the shared engine and starters: reel, street, blender, blank, mobile, desktop, story, letters, overlay, cover
+  templates/     the shared engine and starters: reel, street, photoreal, blender, blank, mobile, desktop, story, letters, overlay, cover
   scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
 evals/           behaviour evals for claude plugin eval
-examples/        Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
+examples/        OGO 24, One Day, Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
 docs/launch-film the skill's own film
 docs/showreel    the skill's showreel
 ovid/            Ovid: films natively, in Blood, with a skill and an MCP server of its own
@@ -224,7 +230,7 @@ reason.
 ## License
 
 MIT for the skill, Ovid, the templates and the example films' code. Rolyn, Oryn and Lomi are real apps by the author;
-Appname in the story film, the race in Lights Out and the car and the beast in Behind You are made up. Brand logos in
+Appname in the story film, the race in Lights Out, the car and the beast in Behind You and the car and the station in OGO 24 are made up. Brand logos in
 the Rolyn example belong to their owners. Music: "Digital Clouds" by Alejandro Magaña (Mixkit License) in Rolyn, "Ethereal Pulse" by Surf House Productions (CC BY 4.0) in
 Oryn, and original ACE-Step tracks in the story film, the skill's own film and its showreel. The Lomi showreel has an original
 score synthesized in code; the sound of Behind You and Lights Out, with its radio voices, is computed too. Voices made
