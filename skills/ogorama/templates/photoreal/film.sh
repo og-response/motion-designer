@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# film.sh walk | night | day | watch | car | scene | flow rear 60:106 | air [first:last] | look 90,180 [scale] [samples] | shape 90 | render [first:last] [samples] | finish <name> | cloud first:last
+# film.sh walk | night | day | watch | coffee | car | scene | flow rear 60:106 | air [first:last] | look 90,180 [scale] [samples] | shape 90 | render [first:last] [samples] | finish <name> | cloud first:last
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"; export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1; mkdir -p cache out
 B="${BLENDER:-}"; if [ -z "$B" ]; then for p in "$(command -v blender || true)" "/c/Program Files/Blender Foundation/"*/blender.exe /Applications/Blender.app/Contents/MacOS/Blender; do if [ -x "$p" ]; then B="$p"; fi; done; fi
@@ -13,6 +13,7 @@ case "${1:-}" in
   night) [ ! -e cache/wood.blend ] || { echo "a film is already built here: start the night in a fresh copy" >&2; exit 1; }; cp night/src/*.py src/; cp night/film.sh film.sh; echo "film.sh and src/ are now a night flight round a standing car. Next: bash film.sh scene"; exit 0 ;;
   day) [ ! -e cache/wood.blend ] || { echo "a film is already built here: start the day in a fresh copy" >&2; exit 1; }; cp day/src/*.py src/; cp day/film.sh film.sh; echo "film.sh and src/ are now a day of a house by a lake. Next: bash film.sh scene"; exit 0 ;;
   watch) [ ! -e cache/wood.blend ] || { echo "a film is already built here: start the watch in a fresh copy" >&2; exit 1; }; cp watch/src/*.py src/; cp watch/film.sh film.sh; echo "film.sh and src/ are now a watch, put together and running. Next: bash film.sh scene"; exit 0 ;;
+  coffee) [ ! -e cache/wood.blend ] || { echo "a film is already built here: start the coffee in a fresh copy" >&2; exit 1; }; cp coffee/src/*.py src/; cp coffee/film.sh film.sh; echo "film.sh and src/ are now an espresso, from the beans to the cup. Next: bash film.sh scene"; exit 0 ;;
   car) blend -P src/makecar.py -- "${2:-1.}" ;;
   scene) blend -P src/wood.py -- save; blend cache/wood.blend -P src/bake.py -- cache/wood-fast.blend ;;
   flow) rm -rf cache/flow; "$PY" src/fluid.py "$2" cache/flow ${3:-} | tail -1; "$PY" src/side.py cache/flow "$2" out/flow.jpg ;;

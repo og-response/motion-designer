@@ -653,14 +653,15 @@ class PhotorealKit(unittest.TestCase):
         run("bash", "-n", self.folder / "night/film.sh")
         run("bash", "-n", self.folder / "day/film.sh")
         run("bash", "-n", self.folder / "watch/film.sh")
+        run("bash", "-n", self.folder / "coffee/film.sh")
         for made in ["frames/", "cache/", "out/", "assets/"]:
             self.assertIn(made, (self.folder / ".gitignore").read_text("utf-8"))
 
     def test_the_guide_names_only_commands_the_kit_has(self):
         guide = (SKILL / "reference/photoreal.md").read_text("utf-8")
         parts = re.split(r"(?m)^## ", guide)
-        own = {name: next(part for part in parts if part.startswith(name.capitalize())) for name in ["night", "day", "watch"]}
-        texts = [(guide.replace(own["night"], "").replace(own["day"], "").replace(own["watch"], ""), "film.sh")]
+        own = {name: next(part for part in parts if part.startswith(name.capitalize())) for name in ["night", "day", "watch", "coffee"]}
+        texts = [(guide.replace(own["night"], "").replace(own["day"], "").replace(own["watch"], "").replace(own["coffee"], ""), "film.sh")]
         texts += [(text.replace(f"film.sh {name}", ""), f"{name}/film.sh") for name, text in own.items()]
         for text, file in texts:
             kit = (self.folder / file).read_text("utf-8")
@@ -698,6 +699,29 @@ class PhotorealKit(unittest.TestCase):
         self.assertAlmostEqual(escape, -10, places=2)
         self.assertAlmostEqual(fourth, 1, places=3)
         self.assertAlmostEqual(centre, 1 / 60, places=4)
+
+    @unittest.skipUnless(HAVE_NUMPY and find_blender(), "needs numpy and Blender")
+    def test_the_coffee_fills_by_volume_and_its_rings_die_out(self):
+        folder = new_film("coffee", "photoreal")
+        run("bash", folder / "film.sh", "coffee")
+        for part in ["surf", "mats", "bars", "film", "crema", "kitchen", "beans", "air", "vdb", "liquid", "shoot", "sound", "check"]:
+            self.assertTrue((folder / f"src/{part}.py").exists(), part)
+        probe = folder / "probe.py"
+        probe.write_text("""import sys; sys.path.insert(0, sys.argv[-1])
+import json, liquid as q; from bars import *
+far = np.linspace(0, 2.2, 400); tall = lambda t: float(np.abs(q.waves(far, t)).max())
+fall = [dict(i=np.arange(200.), x=np.zeros(200), y=np.zeros(200), q=np.ones(200), h=np.full(200, .4))]; q.D.update(fps=60, tracks=fall)
+z, x, y, r, *_ = q.falls(3., 14.)[0][0]; at = lambda d: float(np.interp(d, z, r))
+print('SAID', json.dumps([N, [shot(k * BAR)[1] for k in range(BARS)], [q.level(v) for v in (5, 10, 20, 40)], [tall(t) for t in (0, .03, .1, .4)], [at(2), at(6), at(12)]]))
+""", "utf-8")
+        said = run(find_blender(), "-b", "--factory-startup", "-P", probe, "--", folder / "src").stdout
+        frames, shots, levels, tall, radius = json.loads(re.search(r"SAID (.*)", said)[1])
+        self.assertEqual((frames, len(set(shots))), (540, 9))
+        rise = [b - a for a, b in zip(levels, levels[1:])]
+        self.assertTrue(0 < rise[0] < rise[1] < rise[2], levels)
+        self.assertEqual(tall[0], 0)
+        self.assertTrue(tall[1] > tall[2] > tall[3], tall)
+        self.assertTrue(radius[0] > radius[1] > radius[2] > 0, radius)
 
     @unittest.skipUnless(HAVE_NUMPY and find_blender(), "needs numpy and Blender")
     def test_the_night_replaces_the_drive_and_its_flight_is_smooth(self):

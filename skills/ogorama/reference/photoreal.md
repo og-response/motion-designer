@@ -1,8 +1,8 @@
 # Blender that passes for a camera
 
-For "make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place. Five films come ready in the kit: **drive**, five shots in 12 s, a coupe that starts cold in a snowy wood, growls, digs and leaves (exhaust, thrown snow, exhaust fire, engine sound); **walk**, one unbroken walk with a phone around a racing car; **night**, one unbroken flight close to a black coupe at a filling station, on the beat, a loop; **day**, a house by a lake from one dawn to the next in 16 s, six cuts, the sun crossing its rooms; and **watch**, a movement that comes together part by part, starts to tick, and is seen forty times slower and twenty times faster. The method holds for any thing in any place. For a chase, a crowd or a stylised story take [blender](blender.md); for a creature at dusk [reel](reel.md).
+For "make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place. Six films come ready in the kit: **drive**, five shots in 12 s, a coupe that starts cold in a snowy wood, growls, digs and leaves (exhaust, thrown snow, exhaust fire, engine sound); **walk**, one unbroken walk with a phone around a racing car; **night**, one unbroken flight close to a black coupe at a filling station, on the beat, a loop; **day**, a house by a lake from one dawn to the next in 16 s, six cuts, the sun crossing its rooms; **watch**, a movement that comes together part by part, starts to tick, and is seen forty times slower and twenty times faster; and **coffee**, an espresso in nine shots of one bar, from falling beans to steam in the morning sun. The method holds for any thing in any place. For a chase, a crowd or a stylised story take [blender](blender.md); for a creature at dusk [reel](reel.md).
 
-Needs Blender 5 with a graphics chip that ray-traces, ffmpeg, Python with numpy, opencv and pillow; steam also needs torch with CUDA, the night torch of any kind; the day and the watch neither. The photographs (615 MB, free for any use) are not in the box and the night and the watch do without them, the day needs only the fir (`python assets.py list fir`): `python assets.py list` prints them; show the list and fetch only after a yes. Films can share one copy: `PHOTOREAL_ASSETS=/path/to/assets`.
+Needs Blender 5 with a graphics chip that ray-traces, ffmpeg, Python with numpy, opencv and pillow; steam and the coffee also need torch with CUDA, the night torch of any kind; the day and the watch neither. The photographs (615 MB, free for any use) are not in the box and the night, the watch and the coffee do without them, the day needs only the fir (`python assets.py list fir`): `python assets.py list` prints them; show the list and fetch only after a yes. Films can share one copy: `PHOTOREAL_ASSETS=/path/to/assets`.
 
 ```bash
 bash $SKILL_DIR/scripts/new_film.sh film photoreal && cd film
@@ -125,6 +125,45 @@ bash film.sh finish name
 - Units are millimetres, so the opening of the lens is set in millimetres too: half a millimetre here. More, and the part melts.
 
 Another thing with works inside (a lock, a camera shutter, a music box, a gearbox): keep `shoot.py`, `sound.py` and `solid`, `turned`, `screw`; write its clock and its parts.
+
+## Coffee: liquids, and time in nine speeds
+
+```bash
+bash $SKILL_DIR/scripts/new_film.sh film photoreal && cd film && bash film.sh coffee
+bash film.sh scene               # wood, tiles, crema, the coffee under the basket, machine and kitchen, 620 beans, steam: four minutes
+bash film.sh look 255,290,400    # finished trial frames, half a second each: out/look.jpg
+bash film.sh draft               # the whole film, small, with sound: out/draft.mp4, 5 minutes
+bash film.sh check cache/draft   # flicker and jumps
+bash film.sh render              # in the background, 5 to 7 s a frame
+bash film.sh finish name
+```
+
+`bash film.sh liquid` works out the coffee under the basket again, after a change in `film.py`.
+
+| File | Holds |
+|---|---|
+| `bars.py` | nine shots of one bar each, `SPEED` (how fast time runs in each), where the cup stands |
+| `film.py` | the thin film under an open basket: beads, how they meet, where one lets go |
+| `liquid.py` | those heights as one skin, strands and drops in the air, `waves`, the glass filled by volume, the coffee's colour |
+| `crema.py` | foam marbled by a slow stir, bubbles and all |
+| `air.py`, `beans.py` | steam over a cup; beans as bodies that fall, hit and roll |
+| `kitchen.py`, `textures.py` | the machine, the room, the garden behind the window; walnut, tiles, linen |
+| `shoot.py` | sun and exposure of every shot, `lens`, what moves |
+
+- **Each liquid has its own cheapest true model.** Hanging on a plate: a height map with surface tension and weight. Falling: a strand whose radius follows from its flow and speed, so it thins on the way down. In a glass: a level from the volume. Struck: rings, every wavelength at its own speed. A particle solver for all of it is slower and looks like jelly.
+- **Say which parts are set by hand.** Here the main strand never gets thinner than what keeps it whole, and the layers in the glass are drawn. The rest is worked out.
+- **A strand is followed, not found again in every frame.** When two beads merge, the lowest point jumps to the neighbour and the strand breaks in the picture. One path, eased over a few frames, from the first drop to the cut.
+- **The same moment on both sides of a cut.** Beads, stream and glass read one clock, so the stream leaves one shot and enters the next at the same width.
+- **Choose the speed of time for the thing.** Beans at a sixth, a drop at a twentieth, the glass filling five times faster, the sun 240 times. Nobody notices the change, everybody sees the detail.
+- **A dished plate brings the beads to its middle.** On a flat one they stay where they are and no stream forms.
+- **Dark liquid is seen by what it mirrors.** Give it a window and one big soft lamp low in front; without them beads are black holes.
+- **Coffee is red where it is thin and black where it is deep; foam lets light in a little.** Too much light inside turns crema pink.
+- **Light from behind shows a strand and steam**, and a blurred green plant makes the brown warm.
+- **Steam over a cup needs a steady source with patches.** A source that pulses gives puffs that look like a chimney. It starts a second before the cut.
+- **Stir foam gently and few times**: over-stirred crema is an even beige.
+- Units are centimetres; gravity is 981. Set the opening of the lens in centimetres too.
+
+Another liquid (honey, milk, paint, rain on a window, a perfume): change thickness, surface tension and colour in `film.py` and `liquid.py`, keep the order: solve, look at the heights, then light.
 
 ## What makes it look filmed, strongest first
 
