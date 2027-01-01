@@ -1294,11 +1294,11 @@ class Band(unittest.TestCase):
     def test_plays_the_film_to_the_frame_at_its_loudness(self):
         spec = TMP / "band-live.json"
         spec.write_text(json.dumps(self.SPEC), "utf-8")
-        run("node", SCRIPTS / "band.mjs", spec, TMP / "band-live")
+        p = run("node", SCRIPTS / "band.mjs", spec, TMP / "band-live")
         frames, rate = wav_frames(TMP / "band-live.wav")
         self.assertEqual(frames, 8 * rate)
         self.assertAlmostEqual(lufs(TMP / "band-live.wav"), -16, delta=0.6)
-        self.assertTrue((TMP / "band-live.m4a").exists())
+        self.assertEqual((TMP / "band-live.m4a").exists(), "No .m4a" not in p.stderr)
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")

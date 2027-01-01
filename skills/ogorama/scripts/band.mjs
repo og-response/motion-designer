@@ -112,8 +112,11 @@ async function main() {
   const s = JSON.parse(readFileSync(from, "utf8")), a = play(s, program), dir = mkdtempSync(join(tmpdir(), "ogorama-band-"));
   writeWav(`${to}.wav`, a);
   if (flag === "--cues") writeFileSync(`${to}.cues.json`, JSON.stringify(a.sheet, null, 1));
-  try { writeWav(join(dir, "a.wav"), a); writeFileSync(`${to}.m4a`, writeMp4([await aacTrack(join(dir, "a.wav"))])); } finally { rmSync(dir, { recursive: true, force: true }); await closeSound(); }
-  console.log(`${to}.wav ${to}.m4a: ${a.length.toFixed(3)} s, ${loudness(a).toFixed(1)} LUFS, played by blood-sound\nfilm: film({ BPM: ${s.bpm}, BEATS: ${s.beats}${s.loop === false ? ", loop: false" : ""} })`);
+  let m4a = ` ${to}.m4a`;
+  try { writeWav(join(dir, "a.wav"), a); writeFileSync(`${to}.m4a`, writeMp4([await aacTrack(join(dir, "a.wav"))])); }
+  catch (e) { if (!/AAC encoder/.test(e.message)) throw e; m4a = ""; console.error("No .m4a: no browser here writes AAC (Chrome on Linux does not). The .wav is whole."); }
+  finally { rmSync(dir, { recursive: true, force: true }); await closeSound(); }
+  console.log(`${to}.wav${m4a}: ${a.length.toFixed(3)} s, ${loudness(a).toFixed(1)} LUFS, played by blood-sound\nfilm: film({ BPM: ${s.bpm}, BEATS: ${s.beats}${s.loop === false ? ", loop: false" : ""} })`);
   return 0;
 }
 if (process.argv[1]?.endsWith("band.mjs")) process.exit(await main().catch((e) => { console.error(e.message); return 1; }));

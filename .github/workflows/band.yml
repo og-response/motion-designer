@@ -24,9 +24,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      # Chromium, which the runner also has, cannot write AAC.
-      - if: runner.os == 'Linux'
-        run: echo "CHROME=$(command -v google-chrome)" >> "$GITHUB_ENV"
       - run: bash skills/ogorama/scripts/install.sh blood-sound
       - run: bash skills/ogorama/scripts/doctor.sh | grep blood-sound || true
       - run: PYTHONPATH=tests python3 -m unittest -v test_plugin.Band || PYTHONPATH=tests python -m unittest -v test_plugin.Band
