@@ -12,12 +12,13 @@ every move to them, checks every frame in code and renders to MP4.
 Both are seamless loops, and all of it is computed: the cars, the worm, the shark, the town, the dust, the rain, the light and
 the sound. No downloaded models, no footage, no generated video.
 
-<a href="examples/ogo-24/preview.mp4"><img src="examples/ogo-24/poster.jpg" width="340" alt="OGO 24: a black car at a night filling station, its pink lamps on the concrete"></a> <a href="examples/one-day/preview.mp4"><img src="examples/one-day/poster.jpg" width="340" alt="One Day: a lit house by a lake at blue hour and its reflection"></a> <a href="examples/eighteen-thousand/preview.mp4"><img src="examples/eighteen-thousand/poster.jpg" width="340" alt="Eighteen Thousand: a watch movement of brushed steel, gold wheels and rubies"></a>
+<a href="examples/ogo-24/preview.mp4"><img src="examples/ogo-24/poster.jpg" width="340" alt="OGO 24: a black car at a night filling station, its pink lamps on the concrete"></a> <a href="examples/one-day/preview.mp4"><img src="examples/one-day/poster.jpg" width="340" alt="One Day: a lit house by a lake at blue hour and its reflection"></a> <a href="examples/eighteen-thousand/preview.mp4"><img src="examples/eighteen-thousand/poster.jpg" width="340" alt="Eighteen Thousand: a watch movement of brushed steel, gold wheels and rubies"></a> <a href="examples/nine-bars/preview.mp4"><img src="examples/nine-bars/poster.jpg" width="340" alt="Nine Bars: coffee running together under an open espresso basket"></a>
 
 [OGO 24](examples/ogo-24): one flight round a car at night, a new detail on every beat. [One Day](examples/one-day): a
-house by a lake from dawn to dawn, with the sun where it really stands at every hour. And
+house by a lake from dawn to dawn, with the sun where it really stands at every hour.
 [Eighteen Thousand](examples/eighteen-thousand): a watch that comes together in the air, starts to tick, and is seen forty
-times slower, down to the one tooth that is let go. All three are examples of the photoreal route.
+times slower, down to the one tooth that is let go. [Nine Bars](examples/nine-bars): an espresso in nine shots of one bar,
+from falling beans to steam in the morning sun. All four are examples of the photoreal route.
 
 Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No
 video tools, no packages, no model downloads. Only the 3D films need one more program, Blender.
