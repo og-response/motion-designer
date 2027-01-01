@@ -1,8 +1,8 @@
 # Blender that passes for a camera
 
-For "make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place. Four films come ready in the kit: **drive**, five shots in 12 s, a coupe that starts cold in a snowy wood, growls, digs and leaves (exhaust, thrown snow, exhaust fire, engine sound); **walk**, one unbroken walk with a phone around a racing car; **night**, one unbroken flight close to a black coupe at a filling station, on the beat, a loop; and **day**, a house by a lake from one dawn to the next in 16 s, six cuts, the sun crossing its rooms. The method holds for any thing in any place. For a chase, a crowd or a stylised story take [blender](blender.md); for a creature at dusk [reel](reel.md).
+For "make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place. Five films come ready in the kit: **drive**, five shots in 12 s, a coupe that starts cold in a snowy wood, growls, digs and leaves (exhaust, thrown snow, exhaust fire, engine sound); **walk**, one unbroken walk with a phone around a racing car; **night**, one unbroken flight close to a black coupe at a filling station, on the beat, a loop; **day**, a house by a lake from one dawn to the next in 16 s, six cuts, the sun crossing its rooms; and **watch**, a movement that comes together part by part, starts to tick, and is seen forty times slower and twenty times faster. The method holds for any thing in any place. For a chase, a crowd or a stylised story take [blender](blender.md); for a creature at dusk [reel](reel.md).
 
-Needs Blender 5 with a graphics chip that ray-traces, ffmpeg, Python with numpy, opencv and pillow; steam also needs torch with CUDA, the night torch of any kind; the day neither. The photographs (615 MB, free for any use) are not in the box and the night does without them, the day needs only the fir (`python assets.py list fir`): `python assets.py list` prints them; show the list and fetch only after a yes. Films can share one copy: `PHOTOREAL_ASSETS=/path/to/assets`.
+Needs Blender 5 with a graphics chip that ray-traces, ffmpeg, Python with numpy, opencv and pillow; steam also needs torch with CUDA, the night torch of any kind; the day and the watch neither. The photographs (615 MB, free for any use) are not in the box and the night and the watch do without them, the day needs only the fir (`python assets.py list fir`): `python assets.py list` prints them; show the list and fetch only after a yes. Films can share one copy: `PHOTOREAL_ASSETS=/path/to/assets`.
 
 ```bash
 bash $SKILL_DIR/scripts/new_film.sh film photoreal && cd film
@@ -91,6 +91,41 @@ bash film.sh finish name
 - Fast hours smooth water and pull stars into arcs. Mist lies on the lake before the sun and is gone an hour after it.
 - Air: far trees take the colour of the sky (`haze`), or a forest 200 m away looks like a model.
 
+## Watch: a thing with works inside, and time as the actor
+
+```bash
+bash $SKILL_DIR/scripts/new_film.sh film photoreal && cd film && bash film.sh watch
+bash film.sh scene               # finish of the metal, outlines, the tick worked out, 300 parts: 20 seconds
+bash film.sh tick                # tooth against ruby, step by step, no render: out/look.jpg
+bash film.sh look 96,277,440     # finished trial frames, half a second each: out/look.jpg
+bash film.sh draft               # the whole film, small, with sound: out/draft.mp4, 3 minutes
+bash film.sh check cache/draft   # flicker and jumps
+bash film.sh render              # in the background, 3 s a frame
+bash film.sh finish name
+```
+
+| File | Holds |
+|---|---|
+| `clock.py` | teeth, places, `LAND` (the beat each part is home), `SHOTS`, `watch` (how fast time runs in each), the swing of the balance |
+| `escape.py` | how a tooth is let go, worked out from the contact of two outlines |
+| `shapes.py` | bridges, wheels and lever as distances joined smoothly, kept as loops |
+| `watch.py` | metals, `solid` (outline, raised, with a polished bevel), the movement, dial, case, strap |
+| `shoot.py` | how parts come down and screws turn, `lens`, `boxes` (light for every shot), the open shutter |
+
+- **Work the mechanism out, do not draw it.** Tooth counts give the ratios, the ratios give the hands: here the fourth wheel turns once a minute and the centre wheel once an hour, by themselves. Where two parts touch, let the outlines decide: turn one until it hits the other. The first drawing of this tooth jammed on the ruby, and only that check knew.
+- **Then look for parts that stand in each other.** From below, with the plate taken away, a post through a ruby shows at once.
+- **Tempo from the thing.** 18 000 beats an hour at 75 a minute puts every tick on a sixteenth, so the watch is the drummer.
+- **Change the speed of time.** Real, forty times slower for the one contact that matters, twenty times faster for the wheels too slow to see. Each speed has its own sound: ticks, one deep stroke in three parts, a hum.
+- **A part lands on a beat with the noise of its size.** Before that it waits above its place, and the ones below go first. A screw goes in a quarter of a millimetre a turn.
+- **Polished metal shows only what stands around it.** A black room and four or five soft boxes, each brighter in its middle: a flat face then has a gradient. A black face means there is nothing in its mirror; put a box there. A white face means the box is too strong.
+- **Every edge has a polished bevel** a tenth of a millimetre wide. That line of light is what makes a part look made.
+- **Fine finish is a height map** a few thousandths deep: stripes, pearls, a sunburst. Too deep and stripes turn to bricks, brushed gold to wood; finer than the sheet can hold, and rays break into ripples near the middle.
+- **The shutter needs steps.** What turns many degrees in a frame gets 17 to 65 keys inside the open shutter, or the blur shows a few ghosts.
+- **The small thing the shot is about needs its own colour.** A blue hand on a blue dial was not there; a red one is seen at once.
+- Units are millimetres, so the opening of the lens is set in millimetres too: half a millimetre here. More, and the part melts.
+
+Another thing with works inside (a lock, a camera shutter, a music box, a gearbox): keep `shoot.py`, `sound.py` and `solid`, `turned`, `screw`; write its clock and its parts.
+
 ## What makes it look filmed, strongest first
 
 1. **A photograph lights it.** One 16k HDRI of a real place gives the light and all reflections; the same picture stands behind the scene on a dome that only the lens sees.
@@ -175,6 +210,7 @@ A viewer forgives a plain picture and never forgives wrong physics. For everythi
 | sound over 0 dB in the mp4 only | AAC overshoots loud hits: 320k, and 2.5 dB of room in the wav |
 | two renders at once crawl | the scene fills most of 16 GB: pause one, it goes on from the same frame |
 | no cloud behind the roof | it is lower than the roof line: `film.sh flow over`, then more lift, less wind |
+| shards round a wheel with sharp teeth | the bevel's inset folds at sharp corners: `solid(..., inset=False)` and a smaller bevel |
 | a green cast in the mp4 | ffmpeg's quick conversion: `accurate_rnd+full_chroma_int` and the bt709 matrix, as in `grade.py` |
 
 No real makes, plates, sponsors or places that can be recognised.
