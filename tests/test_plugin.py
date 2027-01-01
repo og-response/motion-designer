@@ -41,7 +41,7 @@ def find_chrome():
 
 CHROME = find_chrome()
 HAVE_BROWSER = bool(CHROME)
-BLOOD_SOUND = bool(shutil.which("node")) and "lab" in node_eval(f"import {{ lab }} from {json.dumps((SCRIPTS / 'band.mjs').as_uri())}; console.log(lab())").stdout
+BLOOD_SOUND = bool(shutil.which("node")) and "true" in node_eval(f"import {{ lab }} from {json.dumps((SCRIPTS / 'band.mjs').as_uri())}; console.log(Boolean(lab()))").stdout
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
@@ -1276,6 +1276,17 @@ class Band(unittest.TestCase):
         self.assertAlmostEqual(cues["sfx-0"][0]["at_s"], 2)
         self.assertLess(max(n["offset_s"] for c in a["sheet"]["cues"] for n in c.get("notes", [])), 6.01, "silence where the score says so")
         self.assertEqual(set(a["level"]), set(cues), "every part has a level")
+
+    def test_a_riser_to_an_early_beat_starts_before_the_film(self):
+        a = json.loads(self.sheet(hits=[[3, "riser", 4], [3, "boom"]]).stdout)
+        at = {c["bus"]: c["at_s"] for c in a["sheet"]["cues"]}
+        self.assertAlmostEqual(a["pre"], 1)
+        self.assertAlmostEqual(at["boom"] - at["riser"], 2, msg="still four beats long")
+        self.assertAlmostEqual(at["boom"], a["pre"] + 1)
+
+    def test_a_silent_hit_changes_nothing(self):
+        plain, more = (json.loads(self.sheet(hits=h).stdout) for h in ([[9, "boom"]], [[9, "boom"], [5, "boom", 1, 0]]))
+        self.assertEqual(plain, more)
 
     def test_says_what_it_does_not_know(self):
         self.assertIn("no layer trombone", self.sheet(parts=[{"at": 1, "play": {"trombone": 1}}]).stderr)

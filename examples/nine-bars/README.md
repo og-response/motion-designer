@@ -29,9 +29,10 @@ to every bean. [mix.py](sound/mix.py) sets the levels, adds the kitchen around t
 picture. It needs ffmpeg and numpy:
 
 ```bash
-bash ../../skills/ogorama/scripts/install.sh blood-sound      # once; prints where its program `lab` is
+bash ../../skills/ogorama/scripts/install.sh blood-sound      # once; its last line says where `lab` is
+lab=~/.cache/ogorama/blood-sound/lab
 python sound/cues.py cues.json
-lab render-cues cues.json raw.wav --stems stems --fps 30 --raw
+"$lab" render-cues cues.json raw.wav --stems stems --fps 30 --raw
 python sound/mix.py stems sound.wav
 ```
 

@@ -40,7 +40,7 @@ export function cueSheet(s) {
   const note = (bus, b, m, beats, v, g, late = 0) => { heard(bus, g); ((notes[bus] ||= {})[g] ||= []).push({ offset_s: +Math.max(0, at(b) + late + 0.004 * rnd()).toFixed(4), midi: m, vel: +Math.min(1, Math.max(0.05, v + 0.03 * rnd())).toFixed(3), dur_s: +(beats * P).toFixed(4) }); };
   const db = (g) => +(20 * Math.log10(g)).toFixed(2);
   const drum = (bus, b, piece, v, g, style = kit) => { heard(bus, g); cues.push({ kind: "drum", kit: style, piece, at_s: +Math.max(0, at(b) + 0.002 * rnd()).toFixed(4), vel: +Math.min(1, v + 0.04 * rnd()).toFixed(3), gain_db: db(g), bus }); };
-  const noise = (bus, t, id, g, sec) => { heard(bus, g); cues.push({ kind: "sfx", id, at_s: +Math.max(0, t).toFixed(4), gain_db: db(g), bus, max_dur_s: sec ? +sec.toFixed(3) : 0, seed: 11 + cues.length }); };
+  const noise = (bus, t, id, g, sec) => { heard(bus, g); cues.push({ kind: "sfx", id, at_s: t, gain_db: db(g), bus, max_dur_s: sec ? +sec.toFixed(3) : 0, seed: 11 + cues.length }); };
   const brushes = kit === "jazz_brush";
 
   const held = (b, e) => (b - 1) % per < 1e-6 || e, span = (b, left) => Math.min(per - ((b - 1) % per), left), four = (b) => (b - 1) % 4;
@@ -78,17 +78,20 @@ export function cueSheet(s) {
     stab: (b, n, g, c) => { c.notes.forEach((_, k) => [3, 4].forEach((o) => note("stab", b, oct(c, o, k), 0.5, 0.9, g))); },
     bell: (b, n, g, c) => note("bell", b, oct(c, 4, 0), 4, 0.6, g),
   };
-  for (const [b, what, n = 1, g = 1] of s.hits || []) { if (!H[what]) throw new Error(`no hit ${what}; there are ${HITS}`); H[what](b, n, g, chordAt(Math.min(b, s.beats + 0.5))); }
-  for (const [b, n, beats = 1, g = 1] of s.lead || []) note("lead", b, midi(n), beats, 0.5 + 0.12 * g, g);
+  for (const [b, what, n = 1, g = 1] of s.hits || []) { if (!H[what]) throw new Error(`no hit ${what}; there are ${HITS}`); if (g) H[what](b, n, g, chordAt(Math.min(b, s.beats + 0.5))); }
+  for (const [b, n, beats = 1, g = 1] of s.lead || []) if (g) note("lead", b, midi(n), beats, 0.5 + 0.12 * g, g);
   (s.sfx || []).forEach(([b, id, gain = 0, beats = 0], i) => { cues.push({ kind: "sfx", id, at_s: +at(b).toFixed(4), gain_db: 0, bus: `sfx-${i}`, max_dur_s: beats * P, seed: 11 + cues.length }); LEVEL[`sfx-${i}`] = -24 + gain; });
   for (const [bus, levels] of Object.entries(notes)) for (const [g, list] of Object.entries(levels)) cues.push({ kind: "notes", id: who[bus], at_s: 0, bus, gain_db: db(+g), notes: list });
+  // A riser to an early beat begins before the film does: the sheet starts that much sooner.
+  const pre = Math.max(0, ...cues.map((c) => -c.at_s));
+  for (const c of cues) c.at_s = +(c.at_s + pre).toFixed(4);
   const level = Object.fromEntries([...new Set(cues.map((c) => c.bus))].map((b) => [b, LEVEL[b] + (power[b] ? 10 * Math.log10(power[b].reduce((a, v) => a + v, 0) / power[b].length) : 0)]));
-  return { length, level, sheet: { version: 1, title: "score", fps, sample_rate: SR, bpm: s.bpm, duration_s: length + TAIL, tail_s: 0, normalize: false, seed: 7, cues } };
+  return { length, pre, level, sheet: { version: 1, title: "score", fps, sample_rate: SR, bpm: s.bpm, duration_s: pre + length + TAIL, tail_s: 0, normalize: false, seed: 7, cues } };
 }
 
 /** Plays it: every part at its level, folded into a loop or faded, at the loudness asked for. */
 export function play(s, program) {
-  const { length, level, sheet } = cueSheet(s), N = Math.round(length * SR), loop = s.loop !== false, dir = mkdtempSync(join(tmpdir(), "ogorama-band-"));
+  const { length, pre, level, sheet } = cueSheet(s), N = Math.round(length * SR), lead = Math.round(pre * SR), loop = s.loop !== false, dir = mkdtempSync(join(tmpdir(), "ogorama-band-"));
   try {
     writeFileSync(join(dir, "cues.json"), JSON.stringify(sheet));
     try { execFileSync(program, ["render-cues", "cues.json", "raw.wav", "--stems", "stems", "--sr", String(SR), "--raw"], { cwd: dir, env: { ...process.env, BLOOD_SOUND_SILENT: "1" }, stdio: ["ignore", "ignore", "pipe"] }); }
@@ -96,10 +99,10 @@ export function play(s, program) {
     let out = [new Float32Array(N), new Float32Array(N)];
     for (const f of readdirSync(join(dir, "stems")).sort()) {
       const w = readWav(readFileSync(join(dir, "stems", f))), now = loudness(w), g = now > -69 ? 10 ** ((level[f.replace(/\.wav$/, "")] - now) / 20) : 0;
-      for (let c = 0; c < 2; c++) for (let i = 0, x = w.ch[c]; i < x.length; i++) if (i < N) out[c][i] += x[i] * g; else if (loop && i < 2 * N) out[c][i - N] += x[i] * g;
+      for (let c = 0; c < 2; c++) for (let i = 0, x = w.ch[c]; i < x.length; i++) { const j = i - lead; if (j >= 0 && j < N) out[c][j] += x[i] * g; else if (loop) out[c][((j % N) + N) % N] += x[i] * g; }
     }
-    for (let k = 0; k < 2; k++) { const g = 10 ** (((s.lufs ?? -16) - loudness({ rate: SR, ch: out })) / 20); out = limit(out.map((x) => x.map((v) => v * g)), SR, -1.5); }
     if (!loop) { const f = Math.round(0.25 * SR); for (const x of out) for (let i = 0; i < f; i++) x[N - 1 - i] *= i / f; }
+    for (let k = 0; k < 2; k++) { const g = 10 ** (((s.lufs ?? -16) - loudness({ rate: SR, ch: out })) / 20); out = limit(out.map((x) => x.map((v) => v * g)), SR, -1.5); }
     return { rate: SR, ch: out, length, sheet };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
