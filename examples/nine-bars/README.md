@@ -26,9 +26,10 @@ About an hour on an RTX 5070 Ti. [photoreal.md](../../skills/ogorama/reference/p
 The sound in this preview is played by [blood-sound](https://github.com/anomalyco/blood-sound), a free synthesizer that
 is installed separately. [cues.py](sound/cues.py) says what plays and when: 304 cues in 21 parts, from the electric piano
 to every bean. [mix.py](sound/mix.py) sets the levels, adds the kitchen around the noises and slows the last drop like its
-picture. It needs ffmpeg, numpy and the built `lab` of blood-sound:
+picture. It needs ffmpeg and numpy:
 
 ```bash
+bash ../../skills/ogorama/scripts/install.sh blood-sound      # once; prints where its program `lab` is
 python sound/cues.py cues.json
 lab render-cues cues.json raw.wav --stems stems --fps 30 --raw
 python sound/mix.py stems sound.wav

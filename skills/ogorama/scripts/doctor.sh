@@ -58,6 +58,10 @@ kokoro="$(setting KOKORO_PYTHON)"; kokoro="${kokoro:-$(venv_python "$home/kokoro
 if [ -x "$kokoro" ]; then add kokoro ok "installed" optional "light voiceover: $kokoro"
 else add kokoro missing "" optional "light voiceover, preset voices (local, about 0.6 GB)"; fi
 
+band="${OGORAMA_BLOOD_SOUND:-$home/blood-sound/lab}"; [ -f "$band.exe" ] && band="$band.exe"
+if [ -x "$band" ]; then add blood-sound ok "installed" optional "music and noises from modelled instruments (band.mjs): $band"
+else add blood-sound missing "" optional "music and noises from modelled instruments (band.mjs; downloads 150 MB, keeps 25); score.mjs needs nothing"; fi
+
 ace="$(setting ACESTEP)"; ace="${ace:-$home/ACE-Step-1.5}"; server="$(setting ACESTEP_URL)"
 if [ -n "$server" ]; then
   if curl -fsS -m 5 "$server/health" >/dev/null 2>&1; then add acestep ok "server" optional "original music on $server"

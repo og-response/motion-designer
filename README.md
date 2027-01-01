@@ -138,7 +138,7 @@ numbers instead of adjectives.
 |---|---|
 | direction | three ideas, one choice; a shot list; a look taken from one physical world, not from a preset of effects |
 | pictures | `image.mjs` makes a set of pictures in one style through Codex (ChatGPT) or Gemini, or in your signed-in browser, cuts subjects out and lays them in depth |
-| music | `score.mjs` writes an original score from a page of JSON in seconds; or your track is cut to the bar and the frame; or ACE-Step makes a recorded-sounding one. Small synthesised sounds sit on the actions |
+| music | `score.mjs` writes an original score from a page of JSON in seconds; with blood-sound installed, modelled instruments play it; or your track is cut to the bar and the frame; or ACE-Step makes a recorded-sounding one. Small synthesised sounds sit on the actions |
 | reels | two finished cinematic films to change with a prompt, a desert after sunset and a street in the rain; deserts, seas and towns at five hours of the day, a car, a worm, a shark, sand, spray and rain, and sound from the same numbers as the picture |
 | 3D | with Blender 5 on the computer: shots modelled, moved and lit in code; a flat draft of the whole cut within minutes, smoke, sparks, cloth and figures with a skeleton, and a check for missing and odd frames |
 | finish | one pass on the graphics chip: grade, halation, grain, light, and transitions through the camera, all functions of time |
@@ -177,7 +177,7 @@ skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
   reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup
   templates/     the shared engine and starters: reel, street, photoreal, blender, blank, mobile, desktop, story, letters, overlay, cover
-  scripts/       new_film, check, blender, render, score, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
+  scripts/       new_film, check, blender, render, score, band, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
 evals/           behaviour evals for claude plugin eval
@@ -202,6 +202,7 @@ Windows.
 | comparing a film with other videos (`unique.py`) | ffmpeg and numpy |
 | pictures | `codex` or `agy` signed in to your own account, or the browser; they spend that subscription's limits |
 | SF Symbols, cutting a subject out | Swift, on macOS |
+| music played by modelled instruments (optional) | [blood-sound](https://github.com/anomalyco/blood-sound) (`install.sh blood-sound`, 150 MB to download, 25 MB kept; built with Clang) |
 | recorded-sounding music (optional) | ACE-Step 1.5 (`install.sh acestep`, about 11 GB), or an ACE-Step server on a GPU machine (`OGORAMA_ACESTEP_URL`) |
 | voiceover | macOS `say` for drafts; Chatterbox (`install.sh chatterbox`, about 4 GB, 8 GB with the Turbo sample) or Kokoro (`install.sh kokoro`, about 0.6 GB), each in its own environment |
 

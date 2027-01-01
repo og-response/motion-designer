@@ -58,6 +58,7 @@ case "$what" in
   acestep)
     has uv || { echo "ACE-Step's environment is built with uv; install it first (install.sh uv)." >&2; exit 1; }
     run "bash '$here/setup_music.sh'" ;;
+  blood-sound) run "bash '$here/setup_blood.sh'" ;;
   blender) pkg "--cask blender" blender blender blender BlenderFoundation.Blender ;;
   swift) run "xcode-select --install" ;;
   say) echo "say ships with macOS; on other systems use --backend chatterbox or kokoro." ;;

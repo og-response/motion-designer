@@ -41,6 +41,7 @@ def find_chrome():
 
 CHROME = find_chrome()
 HAVE_BROWSER = bool(CHROME)
+BLOOD_SOUND = bool(shutil.which("node")) and "lab" in node_eval(f"import {{ lab }} from {json.dumps((SCRIPTS / 'band.mjs').as_uri())}; console.log(lab())").stdout
 HAVE_NUMPY = importlib.util.find_spec("numpy") is not None
 
 
@@ -1024,7 +1025,7 @@ class Setup(unittest.TestCase):
     def test_doctor_reports_every_tool(self):
         p = run("bash", SCRIPTS / "doctor.sh", "--json", ok=False)
         tools = {t["name"]: t for t in json.loads(p.stdout)}
-        self.assertLessEqual({"node", "chrome", "python3", "codex", "blender", "chatterbox", "kokoro", "acestep"}, set(tools))
+        self.assertLessEqual({"node", "chrome", "python3", "codex", "blender", "chatterbox", "kokoro", "blood-sound", "acestep"}, set(tools))
         self.assertEqual(tools["python3"]["status"], "ok")
         required_missing = [t for t in tools.values() if t["need"] == "required" and t["status"] != "ok"]
         self.assertEqual(p.returncode, 1 if required_missing else 0)
@@ -1032,7 +1033,7 @@ class Setup(unittest.TestCase):
             self.assertEqual(bool(t["install"]), t["status"] != "ok" and t["name"] not in ("codex", "agy"), t)
 
     def test_install_has_a_command_for_every_tool(self):
-        for tool in ["node", "chrome", "python3", "uv", "blender", "chatterbox", "kokoro", "acestep"]:
+        for tool in ["node", "chrome", "python3", "uv", "blender", "chatterbox", "kokoro", "blood-sound", "acestep"]:
             p = run("bash", SCRIPTS / "install.sh", tool, "--dry-run", ok=False)
             self.assertTrue(p.stdout.startswith("+ ") or p.returncode == 1, (tool, p.stdout, p.stderr))
         self.assertIn("@puppeteer/browsers install chrome-headless-shell", run("bash", SCRIPTS / "install.sh", "chrome", "--dry-run").stdout)
@@ -1248,6 +1249,56 @@ class Score(unittest.TestCase):
     def test_says_what_it_does_not_know(self):
         self.assertIn("no layer trombone", self.score("bad", parts=[{"at": 1, "play": {"trombone": 1}}]).stderr)
         self.assertIn("no chord H", self.score("bad2", chords=["H"]).stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node")
+class Band(unittest.TestCase):
+    SPEC = {"bpm": 120, "beats": 16, "loop": False, "chords": ["Dm", "Bb"], "players": {"keys": "felt_upright"}, "lead": [[9, "A4", 2]],
+            "parts": [{"at": 1, "play": {"keys": 1, "hat": 0.5}}, {"at": 9, "play": {"bass": 1, "kick": 1}}, {"at": 13, "play": {}}],
+            "hits": [[9, "riser", 4], [9, "boom"]], "sfx": [[5, "glass_clink", -6]]}
+
+    def sheet(self, **change):
+        code = f"import {{ cueSheet }} from {json.dumps((SCRIPTS / 'band.mjs').as_uri())}; console.log(JSON.stringify(cueSheet({json.dumps({**self.SPEC, **change})})))"
+        return subprocess.run(["node", "--input-type=module", "-e", code], capture_output=True, text=True, encoding="utf-8")
+
+    def test_hands_over_the_score_on_its_beats(self):
+        a = json.loads(self.sheet().stdout)
+        cues = {}
+        for c in a["sheet"]["cues"]:
+            cues.setdefault(c["bus"], []).append(c)
+        self.assertEqual(a["length"], 8)
+        self.assertEqual(cues["keys"][0]["id"], "felt_upright")
+        self.assertEqual({n["midi"] % 12 for n in cues["keys"][0]["notes"]}, {2, 5, 9, 10}, "D minor, then B flat")
+        self.assertAlmostEqual(cues["lead"][0]["notes"][0]["offset_s"], 4, delta=0.01)
+        self.assertEqual(cues["lead"][0]["notes"][0]["midi"], 69)
+        self.assertEqual(len(cues["kick"]), 4)
+        self.assertAlmostEqual(cues["riser"][0]["at_s"], 2, delta=0.01, msg="a riser ends on its beat")
+        self.assertAlmostEqual(cues["sfx-0"][0]["at_s"], 2)
+        self.assertLess(max(n["offset_s"] for c in a["sheet"]["cues"] for n in c.get("notes", [])), 6.01, "silence where the score says so")
+        self.assertEqual(set(a["level"]), set(cues), "every part has a level")
+
+    def test_says_what_it_does_not_know(self):
+        self.assertIn("no layer trombone", self.sheet(parts=[{"at": 1, "play": {"trombone": 1}}]).stderr)
+        self.assertIn("no note H2", self.sheet(lead=[[1, "H2"]]).stderr)
+
+    def test_without_it_the_way_to_get_it_is_printed(self):
+        spec = TMP / "band.json"
+        spec.write_text(json.dumps(self.SPEC), "utf-8")
+        env = {**os.environ, "OGORAMA_HOME": str(TMP / "nothing-here"), "OGORAMA_BLOOD_SOUND": ""}
+        p = subprocess.run(["node", str(SCRIPTS / "band.mjs"), str(spec), str(TMP / "band")], capture_output=True, text=True, encoding="utf-8", env=env)
+        self.assertEqual(p.returncode, 3)
+        self.assertIn("blood-sound", p.stderr)
+        self.assertIn("score.mjs", p.stderr)
+
+    @unittest.skipUnless(HAVE_BROWSER and BLOOD_SOUND, "needs blood-sound, Node 22+ and Chrome")
+    def test_plays_the_film_to_the_frame_at_its_loudness(self):
+        spec = TMP / "band-live.json"
+        spec.write_text(json.dumps(self.SPEC), "utf-8")
+        run("node", SCRIPTS / "band.mjs", spec, TMP / "band-live")
+        frames, rate = wav_frames(TMP / "band-live.wav")
+        self.assertEqual(frames, 8 * rate)
+        self.assertAlmostEqual(lufs(TMP / "band-live.wav"), -16, delta=0.6)
+        self.assertTrue((TMP / "band-live.m4a").exists())
 
 
 @unittest.skipUnless(HAVE_BROWSER, "needs Node 22+ and Chrome")

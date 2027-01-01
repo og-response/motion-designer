@@ -6,8 +6,8 @@ import { aacTrack, biquad, closeSound, compress, limit, loudness, writeWav } fro
 import { writeMp4 } from "./mp4.mjs";
 
 const SR = 44100, TAU = 2 * Math.PI;
-const LAYERS = "drone pad strings keys pluck arp ostinato bass sub kick taiko snare clap hat shaker tick heartbeat";
-const HITS = "boom braam riser reverse drop stab bell";
+export const LAYERS = "drone pad strings keys pluck arp ostinato bass sub kick taiko snare clap hat shaker tick heartbeat";
+export const HITS = "boom braam riser reverse drop stab bell";
 const USAGE = `usage: score.mjs <score.json> <out>      writes out.wav and out.m4a
 score.json: { "bpm": 108, "beats": 48, "fps": 60, "chords": ["Dm", "Bb", "F", "C"], "bars": 1, "loop": true, "lufs": -16,
   "parts": [ { "at": 1, "play": { "drone": 1, "heartbeat": 0.6 } }, { "at": 9, "play": { "ostinato": 0.7, "taiko": 1 }, "chords": ["Gm", "A"] }, { "at": 25, "play": {} } ],
@@ -22,7 +22,7 @@ const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) | 0; return (
 const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
 const ROOT = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const SHAPE = { "": [0, 4, 7], m: [0, 3, 7], 5: [0, 7, 12], sus2: [0, 2, 7], sus4: [0, 5, 7], 7: [0, 4, 7, 10], m7: [0, 3, 7, 10], maj7: [0, 4, 7, 11], dim: [0, 3, 6], add9: [0, 4, 7, 14], madd9: [0, 3, 7, 14] };
-function chord(name) {
+export function chord(name) {
   const m = name.match(/^([A-G])([#b]?)(.*)$/);
   if (!m || !(m[3] in SHAPE)) throw new Error(`no chord ${name}: a letter, # or b, then one of ${Object.keys(SHAPE).filter(Boolean).join(", ")}`);
   return { root: ROOT[m[1]] + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0), notes: SHAPE[m[3]] };
