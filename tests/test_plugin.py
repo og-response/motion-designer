@@ -652,14 +652,15 @@ class PhotorealKit(unittest.TestCase):
         run("bash", "-n", self.folder / "film.sh")
         run("bash", "-n", self.folder / "night/film.sh")
         run("bash", "-n", self.folder / "day/film.sh")
+        run("bash", "-n", self.folder / "watch/film.sh")
         for made in ["frames/", "cache/", "out/", "assets/"]:
             self.assertIn(made, (self.folder / ".gitignore").read_text("utf-8"))
 
     def test_the_guide_names_only_commands_the_kit_has(self):
         guide = (SKILL / "reference/photoreal.md").read_text("utf-8")
         parts = re.split(r"(?m)^## ", guide)
-        own = {name: next(part for part in parts if part.startswith(name.capitalize())) for name in ["night", "day"]}
-        texts = [(guide.replace(own["night"], "").replace(own["day"], ""), "film.sh")]
+        own = {name: next(part for part in parts if part.startswith(name.capitalize())) for name in ["night", "day", "watch"]}
+        texts = [(guide.replace(own["night"], "").replace(own["day"], "").replace(own["watch"], ""), "film.sh")]
         texts += [(text.replace(f"film.sh {name}", ""), f"{name}/film.sh") for name, text in own.items()]
         for text, file in texts:
             kit = (self.folder / file).read_text("utf-8")
@@ -680,6 +681,23 @@ class PhotorealKit(unittest.TestCase):
         self.assertAlmostEqual(seam, 0, places=3)
         self.assertEqual(lit, [1] * 6)
         self.assertEqual(dark, [0] * 6)
+
+    @unittest.skipUnless(HAVE_NUMPY, "needs numpy")
+    def test_the_watch_lets_one_tooth_go_at_a_time_and_keeps_time(self):
+        folder = new_film("watch", "photoreal")
+        run("bash", folder / "film.sh", "watch")
+        for part in ["surf", "mats", "look", "clock", "escape", "shapes", "watch", "shoot", "sound", "check"]:
+            self.assertTrue((folder / f"src/{part}.py").exists(), part)
+        (folder / "cache").mkdir(exist_ok=True)
+        said = run(sys.executable, "-B", folder / "src/escape.py", folder / "cache/escape.npz").stdout
+        for turn in re.search(r"tock ([\d.-]+) ([\d.-]+) degrees", said).groups():
+            self.assertAlmostEqual(float(turn), 12, delta=.1)
+        code = "import json, sys; sys.path.insert(0, sys.argv[1]); from clock import *; a, b = turns(10.05), turns(70.05); " \
+            "print(json.dumps([(b[k] - a[k]) / TAU for k in ['escape', 'fourth', 'centre']]))"
+        escape, fourth, centre = json.loads(run(sys.executable, "-B", "-c", code, folder / "src").stdout)
+        self.assertAlmostEqual(escape, -10, places=2)
+        self.assertAlmostEqual(fourth, 1, places=3)
+        self.assertAlmostEqual(centre, 1 / 60, places=4)
 
     @unittest.skipUnless(HAVE_NUMPY and find_blender(), "needs numpy and Blender")
     def test_the_night_replaces_the_drive_and_its_flight_is_smooth(self):

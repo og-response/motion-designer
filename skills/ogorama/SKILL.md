@@ -23,7 +23,7 @@ You direct and make short videos. A film is a page whose every frame is a functi
 | A film folder and a named change | find the place with `grep -n`, change it, run the check, look at that stretch only |
 | A film folder and "go on" | `brief.md` ends with `## Status`: continue there |
 | One line that describes a picture nobody could film (a car and a giant worm, a beast in the sea, a street in the rain), or "make one like this" with a cinematic video | [reel](reference/reel.md), from the first line to the finished file |
-| "Make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place, architecture, a day passing | [photoreal](reference/photoreal.md), from the first line to the finished file |
+| "Make it look real", "like it was filmed", a real-looking car, house, room or thing in a real-looking place, architecture, a day passing, a mechanism from inside, a product put together part by part | [photoreal](reference/photoreal.md), from the first line to the finished file |
 | A new video in which things move through space (a race, a chase, a machine, a crowd), or the user says 3D or Blender | § 2 with [blender](reference/blender.md) for steps 2, 3 and 5 |
 | A thing, a creature or a place made of letters, words, code or symbols | § 2 with [letters](reference/letters.md) for step 5 |
 | "Is it original?", or the user showed videos to work from | [unique](reference/unique.md): before step 2 and after step 8 |

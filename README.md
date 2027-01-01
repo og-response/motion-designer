@@ -12,11 +12,12 @@ every move to them, checks every frame in code and renders to MP4.
 Both are seamless loops, and all of it is computed: the cars, the worm, the shark, the town, the dust, the rain, the light and
 the sound. No downloaded models, no footage, no generated video.
 
-<a href="examples/ogo-24/preview.mp4"><img src="examples/ogo-24/poster.jpg" width="340" alt="OGO 24: a black car at a night filling station, its pink lamps on the concrete"></a> <a href="examples/one-day/preview.mp4"><img src="examples/one-day/poster.jpg" width="340" alt="One Day: a lit house by a lake at blue hour and its reflection"></a>
+<a href="examples/ogo-24/preview.mp4"><img src="examples/ogo-24/poster.jpg" width="340" alt="OGO 24: a black car at a night filling station, its pink lamps on the concrete"></a> <a href="examples/one-day/preview.mp4"><img src="examples/one-day/poster.jpg" width="340" alt="One Day: a lit house by a lake at blue hour and its reflection"></a> <a href="examples/eighteen-thousand/preview.mp4"><img src="examples/eighteen-thousand/poster.jpg" width="340" alt="Eighteen Thousand: a watch movement of brushed steel, gold wheels and rubies"></a>
 
-[OGO 24](examples/ogo-24): one flight round a car at night, a new detail on every beat. And [One Day](examples/one-day): a
-house by a lake from dawn to dawn, with the sun where it really stands at every hour. Both are examples of the photoreal
-route.
+[OGO 24](examples/ogo-24): one flight round a car at night, a new detail on every beat. [One Day](examples/one-day): a
+house by a lake from dawn to dawn, with the sun where it really stands at every hour. And
+[Eighteen Thousand](examples/eighteen-thousand): a watch that comes together in the air, starts to tick, and is seen forty
+times slower, down to the one tooth that is let go. All three are examples of the photoreal route.
 
 Everything runs on what a developer's computer already has, a Mac, Windows or Linux: Chrome, Node and Python. No
 video tools, no packages, no model downloads. Only the 3D films need one more program, Blender.
@@ -179,7 +180,7 @@ skills/ogorama/
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template
 evals/           behaviour evals for claude plugin eval
-examples/        OGO 24, One Day, Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
+examples/        OGO 24, One Day, Eighteen Thousand, Breach, Behind You, Lights Out, Rolyn, Oryn, a story film, the skill-made Oryn showreel and the Lomi showreel
 docs/launch-film the skill's own film
 docs/showreel    the skill's showreel
 ovid/            Ovid: films natively, in Blood, with a skill and an MCP server of its own
