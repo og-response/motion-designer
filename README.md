@@ -45,7 +45,12 @@ on the same Mac with ACE-Step and the voice with Chatterbox. [How it was made](d
 And its showreel: 45 seconds of motion design, how the skill works and three films made with it, cut to an
 original track made on the same Mac. [How it was made](docs/showreel).
 
-All the films and how it works are also on the site: [designer.ostinos.com](https://designer.ostinos.com).
+<a href="docs/films"><img src="docs/films/glasshouse.jpg" height="200" alt="Glasshouse: ferns, a stone fountain and a lily pond under an iron dome"></a> <a href="docs/films"><img src="docs/films/robot.jpg" height="200" alt="Robot: a robot on a snowy lot at night"></a> <a href="docs/films"><img src="docs/films/winter-wood.jpg" height="200" alt="Winter Wood: a black racing car in the snow"></a> <a href="docs/films"><img src="docs/films/coil.jpg" height="200" alt="Coil: a gold snake that is a shop"></a>
+
+Seventeen more films, from a glasshouse traced by our own renderer to a robot that folds into a car, are in
+[the gallery](docs/films), each ready to download.
+
+Most of the films and how it works are also on the site: [designer.ostinos.com](https://designer.ostinos.com).
 
 ## Examples
 
