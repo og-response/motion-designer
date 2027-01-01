@@ -27,7 +27,7 @@ curl -fsSL --retry 3 -o "$work/$file" "https://github.com/anomalyco/blood/releas
 if has sha256sum; then got="$(sha256sum "$work/$file")"; else got="$(shasum -a 256 "$work/$file")"; fi
 [ "${got%% *}" = "$sum" ] || { echo "The download is not the file it should be (SHA-256 ${got%% *}). Nothing was installed." >&2; exit 1; }
 if [ "$windows" = 1 ]; then powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$work/$file' -DestinationPath '$work/blood'"; else tar -xzf "$work/$file" -C "$work/blood"; fi
-blood="$(find "$work/blood" -type f -name "blood$exe" -path "*bin*" | head -1)"
+blood="$(find "$work/blood" -type f -name "blood$exe" -perm -u+x -print -quit)"
 [ -n "$blood" ] || { echo "No compiler in $file." >&2; exit 1; }
 
 git init -q "$work/src"
