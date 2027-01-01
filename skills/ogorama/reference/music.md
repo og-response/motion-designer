@@ -1,6 +1,6 @@
 # Music and sound
 
-Contents: [what it should do](#what-it-should-do) · [write it](#write-it) · [the user's track](#a-track-the-user-has) · [a recorded sound](#a-recorded-sound) · [sounds for actions](#sounds-for-actions) · [check](#check)
+Contents: [what it should do](#what-it-should-do) · [write it](#write-it) · [played by instruments](#played-by-instruments) · [the user's track](#a-track-the-user-has) · [a recorded sound](#a-recorded-sound) · [sounds for actions](#sounds-for-actions) · [check](#check)
 
 The film's clock is the music's. Decide what the music does before making it, in one or two sentences of the brief.
 
@@ -32,6 +32,31 @@ node $SKILL_DIR/scripts/score.mjs score.json audio/edit      # audio/edit.wav an
 - Layers: `drone pad strings keys pluck arp ostinato bass sub kick taiko snare clap hat shaker tick heartbeat`. Hits: `boom braam riser reverse drop stab bell`. Chords: a letter, `#` or `b`, then nothing, `m 5 sus2 sus4 7 m7 maj7 dim add9 madd9`; one a bar, or `"bars": 2`.
 - Three to five layers at a time. Put hits on the pictures that earn them, not on every cut.
 - It sounds like a good synthesiser, not a band. Say so when the user expects acoustic music, and offer the ways below.
+
+## Played by instruments
+
+[blood-sound](https://github.com/anomalyco/blood-sound) models instruments and noises in code: no recordings, no account, nothing to credit in a film. `band.mjs` hands it the same `score.json`, so a film keeps its clock and only the players change.
+
+```bash
+bash $SKILL_DIR/scripts/install.sh blood-sound            # once, after the user's yes: downloads about 150 MB, builds for a minute, keeps 25 MB
+node $SKILL_DIR/scripts/band.mjs score.json audio/edit    # audio/edit.wav and .m4a, −16 LUFS, about ten seconds
+node $SKILL_DIR/scripts/band.mjs list                     # 209 instruments, 16 drum kits, 240 noises
+```
+
+It is built with Clang: on a Mac the Xcode command line tools have it (Apple silicon), on Linux `clang` and `lld`, on Windows LLVM and the Visual Studio Build Tools. The script checks first and says what is missing. Where it cannot be built, `score.mjs` plays the same file.
+
+Three keys more than `score.mjs` knows, which it leaves alone:
+
+```json
+"players": { "keys": "felt_upright", "bass": "upright_bass", "lead": "muted_trumpet" }, "kit": "jazz_brush",
+"lead": [ [9, "E5", 1.5], [10.5, "D5", 0.5], [11, "C5", 2, 0.8] ],
+"sfx": [ [13, "steam_hiss", -6, 2], [17, "glass_clink"] ]
+```
+
+- `players`: an instrument for a layer, for `lead`, `stab`, `bell`. Without it: cello, tape strings, chamber strings, Rhodes, nylon guitar, harp, electric bass, taiko, vibraphone. `kit`: `studio_tight`; also `jazz_brush` (brushes and a ride), `lofi_dusty`, `punchy_funk`, `cinematic`, `orchestral`.
+- `lead`: `[beat, note, beats, level]`, a melody. Leave it out under words or a voice. `sfx`: `[beat, noise, dB, beats]`, on the picture.
+- Every part is set to its loudness after it is played, so a level means the same for every instrument.
+- To place hundreds of noises by the picture, write the cue sheet yourself, as [Nine Bars](https://github.com/og-response/motion-designer/tree/main/examples/nine-bars) does; `--cues` shows what one looks like.
 
 ## A track the user has
 
