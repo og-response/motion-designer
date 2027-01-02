@@ -8,6 +8,10 @@ window.STUDIO = (() => {
   // A canvas the graphics chip draws, marked data-behind, is the lowest layer of the stage. It is taken from the chip
   // directly: photographed with the page, a large one costs 40 ms a time and now and then comes out black.
   let behind = [...stage.querySelectorAll("canvas[data-behind]")];
+  // Full-size canvases marked data-own lie between the layers of the stage, as many as the film needs. They are laid over those
+  // layers here and never photographed as a part of the page: after some hundred pictures of an element that holds a live
+  // WebGL canvas Chrome stops dead.
+  let layers = null;
   let S = 1, O = 1, live = null, ctx = null, acc = null, out = null, octx = null, look = null, under = null, direct = false;
   const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
   const b64 = (bytes) => {
@@ -45,12 +49,43 @@ window.STUDIO = (() => {
     if (direct) {
       const ground = stage.style.background;
       if (behind.length) { behind.forEach((c) => { c.style.visibility = "hidden"; }); stage.style.setProperty("background", "transparent", "important"); }
+      const whole = [...stage.childNodes];
+      split();
       try { await seek(0); await paint(); } catch (e) {
-        direct = false; live.after(stage); live.remove();
+        direct = false; layers = null; stage.append(...whole); live.after(stage); live.remove();
         behind.forEach((c) => { c.style.visibility = ""; }); behind = []; stage.style.background = ground;
       }
     }
     return { direct, look: !!look, under: under && under.duration };
+  }
+
+  // What lies before a data-own canvas moves into a shell, a copy of the empty stage; what comes after the last one stays in the stage.
+  function split() {
+    const own = [...stage.children].filter((e) => e.matches("canvas[data-own]"));
+    if (!own.length) return;
+    const boxes = new Map(own.map((c) => [c, [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight]]));
+    layers = [];
+    let shell = stage.cloneNode(false);
+    for (const e of [...stage.childNodes]) {
+      if (!boxes.has(e)) { shell.append(e); continue; }
+      layers.push({ shell }, { canvas: e, box: boxes.get(e) });
+      live.insertBefore(shell, stage);
+      e.remove();
+      shell = stage.cloneNode(false);
+    }
+    stage.append(...shell.childNodes);
+    layers.push({ shell: stage });
+    for (const [i, l] of layers.entries()) if (l.shell) {
+      Object.assign(l.shell.style, { position: "absolute", left: 0, top: 0 });
+      if (i) l.shell.style.setProperty("background", "transparent", "important");
+    }
+  }
+  function lay({ shell, canvas: c, box }) {
+    if (shell) return ctx.drawElementImage(shell, 0, 0);
+    if (c.style.visibility === "hidden" || c.style.display === "none") return;
+    ctx.globalAlpha = c.style.opacity === "" ? 1 : Number(c.style.opacity);
+    ctx.drawImage(c, ...box.map((v) => v * S));
+    ctx.globalAlpha = 1;
   }
 
   const paint = () => new Promise((resolve, reject) => {
@@ -59,7 +94,7 @@ window.STUDIO = (() => {
       try {
         ctx.reset();
         for (const c of behind) ctx.drawImage(c, c.offsetLeft * S, c.offsetTop * S, c.offsetWidth * S, c.offsetHeight * S);
-        ctx.drawElementImage(stage, 0, 0);
+        if (layers) layers.forEach(lay); else ctx.drawElementImage(stage, 0, 0);
         resolve();
       } catch (e) { reject(e); }
     };

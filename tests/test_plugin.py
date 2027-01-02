@@ -357,6 +357,33 @@ function apply(t) {}
             got = pixel(folder / f"out/{steps}/t0.500.png", 160, 90)
             self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(got, (200, 128, 40))), (steps, got))
 
+    def test_a_canvas_of_its_own_lies_between_the_layers_of_the_page(self):
+        folder = new_film("between", "blank")
+        (folder / "src/scenes.js").write_text("""film({ W: 400, H: 200, FPS: 24, BPM: 120, BEATS: 2, loop: false });
+let gls;
+function build(stage) {
+  stage.style.background = "rgb(0,0,200)";
+  const canvas = (k) => `<canvas data-own data-k="${k}" width="400" height="200" style="position:absolute;left:0;top:0;width:400px;height:200px"></canvas>`;
+  stage.innerHTML = `<div style="position:absolute;left:0;top:0;width:200px;height:200px;background:rgb(200,0,0)"></div>${canvas("low")}
+    <div data-k="words" style="position:absolute;left:100px;top:60px;width:200px;height:80px;background:#000;color:#fff;font:700 40px/80px sans-serif;text-align:center">Between</div>${canvas("high")}`;
+  gls = ["low", "high"].map((k) => stage.querySelector(`[data-k=${k}]`).getContext("webgl2", { preserveDrawingBuffer: true }));
+}
+function apply(t) {                             // low: a green band at the top half; high: a yellow one at the right
+  gls.forEach((gl, i) => { gl.enable(gl.SCISSOR_TEST); gl.scissor(...(i ? [280, 0, 120, 200] : [0, 100, 400, 100])); gl.clearColor(i, 0.8, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); });
+  gls[1].canvas.style.opacity = t < 0.5 ? "1" : "0";
+}
+""", "utf-8")
+        page = folder / "src/index.html"
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", "0.25,0.75")
+        early, late = folder / "out/st/t0.250.png", folder / "out/st/t0.750.png"
+        for path, x, y, want in ((early, 20, 180, (200, 0, 0)), (early, 240, 180, (0, 0, 200)), (early, 20, 20, (0, 204, 0)),
+                                 (early, 110, 70, (0, 0, 0)), (early, 290, 70, (255, 204, 0)), (late, 290, 70, (0, 0, 0)), (late, 390, 180, (0, 0, 200))):
+            got = pixel(path, x, y)
+            self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(got, want)), (path.name, x, y, got, want))
+        p = check(page, "--copy")
+        self.assertRegex(p.stdout, r"%  Between", "the words of every layer are still read")
+        self.assertRegex(p.stdout, "PASS  frames are the same whatever order")
+
     def test_long_contact_sheet_comes_in_pages(self):
         out = self.dir / "out/long.png"
         printed = run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 2.5, 0.1).stdout
