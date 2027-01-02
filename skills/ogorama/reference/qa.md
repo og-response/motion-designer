@@ -8,7 +8,7 @@ Code finds what is broken, eyes find what is dull. In that order, once each.
 node $SKILL_DIR/scripts/check.mjs film/src/index.html --copy        # 5–15 s; add --no-loop, --size 1080x1920, --dist one.html
 ```
 
-It draws every frame and fails on: clocks, timers, randomness or CSS animation in the sources; a frame that throws; a loop that does not close; frames that depend on the order they are drawn in; text cut off, off the frame, lying on other text or melting into the picture behind it; leftover template text; stray one-frame flashes and empty gaps. It warns about small text (under 2.6 % of the short side), words shown too briefly, low contrast, words under a phone app's buttons, cuts off the beat, stretches with no movement, equal shot lengths. It prints how much each beat moves and, with `--copy`, every line of text with its time and size: proofread that, not frames.
+It draws every frame and fails on: clocks, timers, randomness or CSS animation in the sources; a frame that throws; a loop that does not close; frames that depend on the order they are drawn in; text cut off, off the frame, lying on other text or melting into the picture behind it; stray one-frame flashes and empty gaps. It warns about the template's own text, small text (under 2.6 % of the short side), words shown too briefly, low contrast, words under a phone app's buttons, cuts off the beat, stretches with no movement, equal shot lengths. Against frames from `draft/` contrast is only a warning: check again when they are rendered. It prints how much each beat moves and, with `--copy`, every line of text with its time and size: proofread that, not frames.
 
 Fix each line or mark it as meant: `data-ok="size hold overlap cut contrast safe"` on the element; `data-ui` on a drawn interface, whose small print is not copy. Never mark something to make it pass.
 
@@ -33,6 +33,7 @@ Write down what a viewer would notice, worst first, and fix those. **P0**: wrong
 | soft picture | less zoom, or a closer second picture |
 | an app's phone or window lost in a close-up | keep both its sides in frame |
 | a result gone too soon | a hold after it |
+| something fast shows several times over, at 24 or 30 frames a second | more steps of motion blur: `--final --blur 40`, slower to render |
 | it feels long | cut the weakest shot; do not speed up the rest |
 
 ## 3. Render and prove

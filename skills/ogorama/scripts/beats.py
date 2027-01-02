@@ -47,6 +47,12 @@ def smooth(env, w=3):
     return out
 
 
+def placed(sm, bpm, steps):
+    """How well a grid of this tempo fits at its best, and where it then starts."""
+    period = 60 * SR / HOP / bpm
+    return max((grid_score(sm, period, p), p) for p in frange(0, period, period / steps))
+
+
 def tempo(env, lo=70, hi=180):
     fps = SR / HOP
 
@@ -58,13 +64,9 @@ def tempo(env, lo=70, hi=180):
               key=lambda t: acf(60 * fps / (t / 10)) * math.exp(-0.5 * math.log2(t / 1200) ** 2)) / 10
     sm = smooth(env)
 
-    def placed(b, steps):
-        period = 60 * fps / b
-        return max((grid_score(sm, period, p), p) for p in frange(0, period, period / steps))
-
     for step, reach in ((0.05, 40), (0.005, 10), (0.0005, 10)):
-        bpm = max((bpm + k * step for k in range(-reach, reach + 1)), key=lambda b: placed(b, 48)[0])
-    return bpm, placed(bpm, 128)[1] / fps
+        bpm = max((bpm + k * step for k in range(-reach, reach + 1)), key=lambda b: placed(sm, b, 48)[0])
+    return bpm, placed(sm, bpm, 128)[1] / fps
 
 
 def fit(env, bpm, beat0):
@@ -192,12 +194,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("track")
     ap.add_argument("--beats-per-bar", type=int, default=4)
+    ap.add_argument("--bpm", type=float, help="the tempo when it is known, as of a score written here: only the place of the beats is looked for")
     ap.add_argument("--json")
     ap.add_argument("--sheet")
     a = ap.parse_args()
     x = samples(a.track, SR)
     env = onset_envelope(x)
-    bpm, beat0 = fit(env, *fit(env, *tempo(env)))
+    if a.bpm is not None and a.bpm <= 0:
+        ap.error("--bpm takes a tempo above 0")
+    if a.bpm:
+        bpm, beat0 = a.bpm, placed(smooth(env), a.bpm, 256)[1] * HOP / SR
+    else:
+        bpm, beat0 = fit(env, *fit(env, *tempo(env)))
     bar1, bars, margin = bar_table(x, bpm, beat0, a.beats_per_bar)
     bar_len = a.beats_per_bar * 60 / bpm
     sound(x, env, a.track, bars, bar_len, a.beats_per_bar)

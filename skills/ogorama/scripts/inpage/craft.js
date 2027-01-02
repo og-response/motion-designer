@@ -156,7 +156,7 @@ window.CRAFT = (() => {
       const t = todo[0].when, group = todo.filter((r) => r.when <= t + 0.001 || r.stills.some((x) => Math.abs(x - t) < 0.001));
       group.forEach((r) => todo.splice(todo.indexOf(r), 1));
       const read = async (css) => { if (css) document.head.append(css); try { const c = await STUDIO.frame(t), g = STUDIO.canvas(c.width, c.height).getContext("2d", { willReadFrequently: true }); g.drawImage(c, 0, 0); return g; } finally { if (css) css.remove(); } };
-      const withText = await read();
+      const withText = await read(), draft = [...stage.querySelectorAll("img[data-from=draft]")].some((e) => getComputedStyle(e).visibility === "visible");
       const boxes = texts().filter((b) => group.some((r) => r.id === b.id));
       // The letters themselves are where white and black text differ, whatever lies behind them.
       const without = await read(hide), light = await read(white), dark = await read(black);
@@ -174,7 +174,7 @@ window.CRAFT = (() => {
           if (ratioOf(a, c) < 1.35 && Math.abs(p[i * 4] - q[i * 4]) + Math.abs(p[i * 4 + 1] - q[i * 4 + 1]) + Math.abs(p[i * 4 + 2] - q[i * 4 + 2]) < 60) lost++;
         });
         const shadow = [b.el, ...b.el.querySelectorAll("*")].some((e) => getComputedStyle(e).textShadow !== "none");
-        out.push({ text: b.text, t, ratio: n ? ratioOf(ink / n, back / n) : 1, lost: n && !shadow ? lost / n : 0, need: b.size >= SHORT * 0.035 ? 3 : 4.5 });
+        out.push({ text: b.text, t, ratio: n ? ratioOf(ink / n, back / n) : 1, lost: n && !shadow ? lost / n : 0, need: b.size >= SHORT * 0.035 ? 3 : 4.5, draft });
       }
     }
     return out;
@@ -210,7 +210,7 @@ window.CRAFT = (() => {
   // ---- what it all says
   const quote = (s) => `"${s.length > 44 ? s.slice(0, 42) + "…" : s}"`, sec = (t) => t.toFixed(2) + "s", beat = (t) => +((t * BPM) / 60 + 1).toFixed(2);
   function report(levels) {
-    const bad = [], warn = [], note = [], end = frames / FPS, tiny = [], brief = [], hidden = [], faint = [], half = [], stock = new Set();
+    const bad = [], warn = [], note = [], end = frames / FPS, tiny = [], brief = [], hidden = [], faint = [], grey = [], half = [], stock = new Set();
     const list = (a) => [...new Set(a)].slice(0, 6).join(", ") + (new Set(a).size > 6 ? ` and ${new Set(a).size - 6} more` : "");
     for (const r of runs) {
       r.held = r.to - r.from;
@@ -229,6 +229,10 @@ window.CRAFT = (() => {
     if (half.length) warn.push(`only half its letters show in the interface, fine for a row that scrolls sideways: ${list(half)}`);
     if (stock.size) warn.push(`the template's own text: ${list([...stock])}`);
     for (const p of pairs.values()) if (p.n >= 3) bad.push(`${quote(p.a)} and ${quote(p.b)} lie on each other for ${(p.n * STEP).toFixed(1)}s from ${sec(p.from)}`);
+    // A draft has neither the light nor the colours of the film: what it says about contrast is a hint.
+    for (const c of levels || []) if (c.draft && (c.lost > 0.12 || c.ratio < c.need)) grey.push(`${quote(c.text)} at ${sec(c.t)}`);
+    levels = (levels || []).filter((c) => !c.draft);
+    if (grey.length) warn.push(`contrast to be measured again once these frames are rendered, now it is against the grey draft: ${list(grey)}`);
     for (const c of levels || []) if (c.lost > 0.12) bad.push(`${quote(c.text)} at ${sec(c.t)} melts into the picture: ${(c.lost * 100).toFixed(0)}% of its letters have the colour of what is behind them`);
     for (const c of levels || []) if (c.ratio < c.need && !(c.lost > 0.12)) c.ratio < c.need * 0.6 ? bad.push(`${quote(c.text)} at ${sec(c.t)} can hardly be seen: contrast ${c.ratio.toFixed(1)}, needs ${c.need}`) : faint.push(`${quote(c.text)} at ${sec(c.t)} (${c.ratio.toFixed(1)}, needs ${c.need})`);
     if (faint.length) warn.push(`low contrast: ${list(faint)}`);
@@ -244,6 +248,7 @@ window.CRAFT = (() => {
       }
       spans((f, j) => j > 0 && f.d < 0.03, overlay ? 1e9 : 2.5, (at, s) => { if (at + s < end - 0.1 || s > 3.5) warn.push(`nothing moves for ${s.toFixed(1)}s from ${sec(at)}`); });
       for (let i = 2; i + 2 < frames; i++) if (d[i] > 12 && d[i] > 4 * Math.max(d[i - 2], d[i - 1], d[i + 1], d[i + 2])) cuts.push(i);
+      cuts = [...new Set([...cuts, ...(FILM.cuts || [])])].sort((a, b) => a - b);      // two dark shots cut alike: a film of shots knows its own cuts
       const off = cuts.filter((i) => { const b = ((i / FPS) * BPM) / 60; return Math.abs(b * 2 - Math.round(b * 2)) * (30 / BPM) > 1.6 / FPS; });
       if (off.length) warn.push(`cuts between beats at ${off.map((i) => sec(i / FPS)).join(", ")}: put them on a beat or a half beat`);
       const shots = [0, ...cuts, frames].map((v, i, a) => (a[i + 1] - v) / FPS).slice(0, -1);

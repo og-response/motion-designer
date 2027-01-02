@@ -346,6 +346,17 @@ wait $chrome
         self.assertEqual((v["width"], v["height"], v["frames"]), (1440, 1440, 12))
         self.assertGreater(self.likeness(out, 0.1, blur=4), 32)
 
+    def test_any_number_of_blur_steps_keeps_the_brightness(self):
+        folder = new_film("flat", "blank")
+        (folder / "src/scenes.js").write_text("""film({ W: 320, H: 180, FPS: 24, BPM: 120, BEATS: 2, loop: false });
+function build(stage) { stage.innerHTML = '<div class="full" style="background:rgb(200,128,40)"></div>'; }
+function apply(t) {}
+""", "utf-8")
+        for steps in (8, 24, 40):
+            run("node", SCRIPTS / "render.mjs", "stills", folder / "src/index.html", folder / f"out/{steps}", "0.5", "--final", "--blur", steps)
+            got = pixel(folder / f"out/{steps}/t0.500.png", 160, 90)
+            self.assertTrue(all(abs(a - b) <= 2 for a, b in zip(got, (200, 128, 40))), (steps, got))
+
     def test_long_contact_sheet_comes_in_pages(self):
         out = self.dir / "out/long.png"
         printed = run("node", SCRIPTS / "render.mjs", "sheet", self.page, out, 0, 2.5, 0.1).stdout
@@ -620,6 +631,37 @@ function apply(t) { showCut($.cut, t, CUT); }
         self.assertLess(red[3], 10)
         scenes.write_text(whole.replace('["a", 1]', '["a", 1, 0, 4]'), "utf-8")
         self.assertIn("cannot melt in", run("node", SCRIPTS / "blender.mjs", "check", folder, ok=False).stderr)
+
+    def test_words_over_a_draft_are_not_judged_by_its_grey(self):
+        folder = self.film("frames-words")
+        scenes, page = folder / "src/scenes.js", folder / "src/index.html"
+        scenes.write_text(scenes.read_text("utf-8").replace("stage.innerHTML = cutLayer();", """stage.innerHTML = cutLayer() + '<div class="abs t" style="left:40px;top:60px;font-size:40px;color:#fff">Read me</div>';"""), "utf-8")
+        for shot, numbers in (("a", range(12)), ("b", range(5, 17))):
+            self.frames(folder, "draft", shot, numbers, lambda f, x, y: (225, 225, 225))
+        p = check(page)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertRegex(p.stdout, 'WARN  contrast to be measured again .*"Read me"')
+        self.assertRegex(p.stdout, r"hard cuts on beats  2\n", "the film says where its shots change, however alike they look")
+        for shot, numbers in (("a", range(12)), ("b", range(5, 17))):
+            self.frames(folder, "frames", shot, numbers, lambda f, x, y: (225, 225, 225))
+        p = check(page)
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertRegex(p.stdout, '"Read me" .*(melts into the picture|can hardly be seen)')
+
+    def test_a_phone_lies_over_a_shot(self):
+        folder = self.film("frames-phone")
+        scenes, page = folder / "src/scenes.js", folder / "src/index.html"
+        text = scenes.read_text("utf-8").replace("stage.innerHTML = cutLayer();", """stage.innerHTML = cutLayer() + deviceMarkup('<div class="screen" style="background:#00c040"></div>', "18:40");""")
+        scenes.write_text(text.replace("showCut($.cut, t, CUT);", "showCut($.cut, t, CUT); placeDevice({ s: 0.2, x: 120, y: 2 }, FULL, 1, 1);"), "utf-8")
+        for shot, numbers in (("a", range(12)), ("b", range(5, 17))):
+            self.frames(folder, "frames", shot, numbers, lambda f, x, y: (90, 20 + 4 * f, 200))
+        p = check(page)
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual(page_eval(page, "$.devClock.textContent"), "18:40")
+        run("node", SCRIPTS / "render.mjs", "stills", page, folder / "out/st", "0.25")
+        inside, beside = (pixel(folder / "out/st/t0.250.png", x, 90) for x in (160, 30))
+        self.assertLess(sum(abs(a - b) for a, b in zip(inside, (0, 192, 64))), 12, inside)
+        self.assertLess(sum(abs(a - b) for a, b in zip(beside, (90, 44, 200))), 12, beside)
 
     def test_the_joint_of_a_loop_made_of_frames(self):
         folder = self.film("frames-loop")
@@ -1079,6 +1121,13 @@ class Music(unittest.TestCase):
         run(sys.executable, SCRIPTS / "beats.py", self.track, "--sheet", sheet)
         self.assertEqual(png_size(sheet), (1400, 364))
 
+    def test_a_known_tempo_is_taken_as_it_is(self):
+        printed = run(sys.executable, SCRIPTS / "beats.py", self.track, "--bpm", BPM, "--json", self.dir / "known.json").stdout
+        grid = json.loads((self.dir / "known.json").read_text("utf-8"))
+        self.assertEqual(grid["bpm"], BPM)
+        self.assertAlmostEqual(grid["bar1"], OFFSET, delta=0.012, msg=printed)
+        self.assertNotEqual(run(sys.executable, SCRIPTS / "beats.py", self.track, "--bpm", 0, ok=False).returncode, 0)
+
     def test_bar_one_starts_on_the_first_downbeat(self):
         self.assertAlmostEqual(self.grid["bar1"], OFFSET, delta=0.002, msg=self.printed)
 
@@ -1291,6 +1340,27 @@ class Band(unittest.TestCase):
     def test_says_what_it_does_not_know(self):
         self.assertIn("no layer trombone", self.sheet(parts=[{"at": 1, "play": {"trombone": 1}}]).stderr)
         self.assertIn("no note H2", self.sheet(lead=[[1, "H2"]]).stderr)
+
+    def test_a_wrong_name_is_answered_with_its_key_and_the_nearest(self):
+        code = f"""import {{ cueSheet, strangers }} from {json.dumps((SCRIPTS / 'band.mjs').as_uri())};
+const s = {json.dumps({**self.SPEC, "players": {"keys": "felt_piano"}, "kit": "jazz"})};
+console.log(strangers(s, cueSheet(s).sheet.cues, {{ instrument: ["felt_upright", "electric_bass", "vibraphone"], kit: ["jazz_brush"], noise: ["glass_clink", "trailer_riser", "cinematic_boom"] }}).join("\\n"));"""
+        said = node_eval(code).stdout.splitlines()
+        self.assertEqual(len(said), 2, said)
+        self.assertIn('"players", "keys": there is no instrument "felt_piano"; near it: felt_upright', said)
+        self.assertIn('"kit": there is no kit "jazz"; near it: jazz_brush', said)
+
+    @unittest.skipUnless(BLOOD_SOUND, "needs blood-sound")
+    def test_lists_everything_it_can_play(self):
+        listed = re.findall(r"^\s*(\w+)\t", run("node", SCRIPTS / "band.mjs", "list").stdout, re.M)
+        self.assertGreaterEqual(len(listed), 209 + 16 + 240)
+        for name in ("felt_upright", "muted_trumpet", "flugelhorn", "fretless_bass", "jazz_brush", "steam_hiss"):
+            self.assertIn(name, listed)
+        spec = TMP / "band-wrong.json"
+        spec.write_text(json.dumps({**self.SPEC, "players": {"keys": "felt_piano"}}), "utf-8")
+        p = run("node", SCRIPTS / "band.mjs", spec, TMP / "band-wrong", ok=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn('"players", "keys"', p.stderr)
 
     def test_without_it_the_way_to_get_it_is_printed(self):
         spec = TMP / "band.json"
