@@ -21,12 +21,12 @@ case "${1:-}" in
   look) "$PY" src/comp.py only ${2//,/ }; "$PY" -c "
 import cv2, sys, numpy as np
 L = [cv2.imread(f'frames/{int(f):04d}.png') for f in sys.argv[1].split(',')]; h = min(900, L[0].shape[0]); cv2.imwrite('out/look.jpg', np.hstack([cv2.resize(l, (round(l.shape[1] * h / l.shape[0]), h), interpolation=cv2.INTER_AREA) for l in L]), [1, 92])" "$2"; echo out/look.jpg ;;
-  water) [ "$(get 'S.WATER is not None')" = True ] || { echo "WATER is None in src/shot.py" >&2; exit 1; }; "$PY" src/space.py; blend -P src/water.py ;;
+  water) [ "$(get 'S.WATER is not None')" = True ] || { echo "WATER is None in src/shot.py" >&2; exit 1; }; "$PY" src/space.py; rm -rf wet clay; blend -P src/water.py ;;
   wet) "$PY" src/comp.py only "$(get "S.WATER['start']")" > /dev/null; STEADY=1 many src/comp.py "$(get "S.WATER['start']")" "$(get S.END)"; blend -P src/wet.py -- "${2:-1}" "${3:-$(get S.END)}" 1 ;;
   clay) blend -P src/wet.py -- "${2:-1}" "${3:-$(get S.END)}" 1 clay ;;
   render) "$PY" src/comp.py only 1; many src/comp.py 1 "$(get S.END)" ;;
   finish) need; "$PY" src/sound.py cache/mix.wav; pack frames cache/mix.wav "out/${2:-film}.mp4" ;;
-  split) need; BARE=1 many src/comp.py 1 "$(get S.LAST)"; if [ "$(get 'S.WATER is not None')" = True ] && [ ! -e clay ]; then "$0" clay; fi
-    rm -rf split; mkdir split; many src/split.py 0 "$("$PY" -c 'import split; print(split.TOTAL - 1)' | tr -d '\r')" 0; [ -e cache/mix.wav ] || "$PY" src/sound.py cache/mix.wav; "$PY" src/mix.py cache/split.wav ${3:-}; pack split cache/split.wav "out/${2:-split}.mp4" ;;
+  split) need; BARE=1 many src/comp.py 1 "$(get S.LAST)"; if [ "$(get 'S.WATER is not None')" = True ]; then a="$(get "min(S.WATER['start'] + 38, S.END)")"; rm -rf clay; blend -P src/wet.py -- "$a" "$(get "min($a + int(3.2 * S.FPS * .7) + 1, S.END)")" 1 clay; fi
+    rm -rf split; mkdir split; many src/split.py 0 "$("$PY" -c 'import split; print(split.TOTAL - 1)' | tr -d '\r')" 0; [ -e cache/mix.wav ] || "$PY" src/sound.py cache/mix.wav; "$PY" src/mix.py cache/split.wav ${3:+"$3"}; pack split cache/split.wav "out/${2:-split}.mp4" ;;
   *) sed -n 2p "${BASH_SOURCE[0]}"; exit 2 ;;
 esac

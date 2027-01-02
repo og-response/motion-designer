@@ -11,7 +11,7 @@ bash film.sh take clip.mov       # frames in ordinary colour, phone HDR too; pri
 bash film.sh track               # follows the planes of src/shot.py: out/track.jpg. The grids have to lie still
 bash film.sh things              # what flies, a few seconds a frame
 bash film.sh look 9,24,48,90     # finished trial frames side by side: out/look.jpg
-bash film.sh water               # only with WATER: the liquid, half a minute at detail 72, half an hour or more at 184
+bash film.sh water               # only with WATER: the liquid, half a minute at detail 72, half an hour or more at 184; clears the water rendered before it
 bash film.sh wet 110 110         # one frame of it in the room; without numbers all of it, 3 s a frame on an RTX 5070 Ti
 bash film.sh render && bash film.sh finish name      # out/name.mp4 with sound
 bash film.sh split name-how voice.wav                # how it was done: filmed, film, every layer, a card

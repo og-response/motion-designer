@@ -753,6 +753,10 @@ class VfxKit(unittest.TestCase):
         ignored = (self.folder / ".gitignore").read_text("utf-8")
         for made in ["plate/", "frames/", "cache/", "out/"]:
             self.assertIn(made, ignored, "the user's clip must never be committed by accident")
+        subprocess.run(["git", "init", "-q", str(self.folder)], check=True)
+        clips = ["clip.mov", "IMG_1.MOV", "take.mp4", "plate/0001.png"]
+        found = subprocess.run(["git", "check-ignore", *clips], cwd=self.folder, capture_output=True, text=True).stdout.split()
+        self.assertEqual(found, clips)
 
     def test_the_guide_names_only_commands_and_files_the_kit_has(self):
         guide = (SKILL / "reference/vfx.md").read_text("utf-8")
@@ -778,6 +782,16 @@ print(json.dumps([worst, change[650:1150, 500:1000].mean(), cv2.imread("frames/0
         self.assertLess(max(worst.values()), 9, worst)
         self.assertGreater(change, 15)
         self.assertEqual(shape, [1920, 1080, 3])
+        code = """import json, shot as S, comp as C, numpy as np
+x, y = np.int32(C.P.quad(C.PIC, 62).mean(0)); S.FRONT = [[[x - 90, y - 90], [x + 90, y - 90], [x + 90, y + 90], [x - 90, y + 90]]]
+kept = np.abs(C.frame(62)[y - 40:y + 40, x - 40:x + 40].astype(float) - C.raw(62)[y - 40:y + 40, x - 40:x + 40]).mean()
+C.light = lambda f, p: None; C.LAST_LIGHT = None; C.frame(62); print(json.dumps(kept))"""
+        p = subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "src"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertLess(json.loads(p.stdout), 12, "what stands in front of the picture stays")
+        (folder / "cache/room.wav").write_bytes(b"the clip before")
+        run("bash", folder / "film.sh", "take", "cache/sample.mp4")     # it has no sound
+        self.assertFalse((folder / "cache/room.wav").exists(), "the sound of the clip before this one")
 
 
 @unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")

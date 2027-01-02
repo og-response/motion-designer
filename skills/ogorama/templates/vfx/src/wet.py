@@ -11,7 +11,8 @@ S.render.resolution_x,S.render.resolution_y=W,H; S.render.resolution_percentage=
 S.render.use_border=True; S.render.border_min_x,S.render.border_max_x,S.render.border_min_y,S.render.border_max_y=0,1,0,1 if CLAY else 1-max(E['sill']-40,0)/H
 cam=bpy.data.cameras.new("c"); co=bpy.data.objects.new("c",cam); S.collection.objects.link(co); S.camera=co; cam.sensor_fit="VERTICAL"; cam.sensor_height=24; cam.lens=F/H*24; cam.clip_start=.01
 w=bpy.data.worlds.new("w"); S.world=w; w.use_nodes=True; w.node_tree.nodes["Background"].inputs[0].default_value=(.030,.022,.018,1)
-img=bpy.data.images.load(os.path.abspath("base/%04d.exr"%W0)); img.source="SEQUENCE"; img.colorspace_settings.name="Linear Rec.709"
+img=None                                                                 # clay needs no room
+if not CLAY: img=bpy.data.images.load(os.path.abspath("base/%04d.exr"%W0)); img.source="SEQUENCE"; img.colorspace_settings.name="Linear Rec.709"
 def room(n,wet):
     M=bpy.data.materials.new(n); M.use_nodes=True; t=M.node_tree; t.nodes.clear(); o=t.nodes.new("ShaderNodeOutputMaterial"); e=t.nodes.new("ShaderNodeEmission"); i=t.nodes.new("ShaderNodeTexImage"); i.image=img; i.extension="EXTEND"; i.image_user.use_auto_refresh=True; i.image_user.frame_duration=9999; i.image_user.frame_start=1; i.image_user.frame_offset=W0-1
     u=t.nodes.new("ShaderNodeTexCoord"); t.links.new(u.outputs["Window"],i.inputs[0]); t.links.new(i.outputs[0],e.inputs[0]); l=t.nodes.new('ShaderNodeLightPath'); g=t.nodes.new('ShaderNodeMapRange'); g.inputs[3].default_value=1.; g.inputs[4].default_value=1.5; t.links.new(l.outputs['Is Glossy Ray'],g.inputs[0]); t.links.new(g.outputs[0],e.inputs[1]); t.links.new(e.outputs[0],o.inputs[0]); M.cycles.emission_sampling='NONE'; return M

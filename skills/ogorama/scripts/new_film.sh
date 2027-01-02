@@ -22,7 +22,7 @@ fi
 if [ "$kind" = vfx ]; then                                          # new things in real footage: no page either
   mkdir -p "$dir"
   cp -R "$here/../templates/vfx/." "$dir/"
-  printf 'plate/\ncache/\nthings/\nbase/\nbare/\nwet/\nclay/\nframes/\nsplit/\nfilm/\nout/\n' > "$dir/.gitignore"
+  printf 'plate/\ncache/\nthings/\nbase/\nbare/\nwet/\nclay/\nframes/\nsplit/\nfilm/\nout/\n*.[mM][oO][vV]\n*.[mM][pP]4\n*.[mM]4[vV]\n*.[mM][kK][vV]\n*.[wW][eE][bB][mM]\n*.[aA][vV][iI]\n' > "$dir/.gitignore"
   echo "vfx shot started in $dir. Next: bash $dir/film.sh take <video>, or film.sh sample to try it without one"
   exit 0
 fi

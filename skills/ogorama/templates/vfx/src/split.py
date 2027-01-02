@@ -1,7 +1,7 @@
 """split.py: how it was done: what was filmed, the film, its layers one after another, a last card. Writes split/0001.png and on.
    split.py time prints the seconds of every part, to lay a voice on."""
 import os; os.environ["OPENCV_IO_ENABLE_OPENEXR"] = "1"
-import sys
+import itertools, sys
 import cv2, numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import shot as S, space as P
@@ -22,7 +22,7 @@ def filmed(f):
 
 def tracked(f):
     a = np.uint8(filmed(f) * .8); o = a.copy()
-    for (name, p), c in zip(S.PLANES.items(), ((90, 210, 255), (140, 255, 120), (255, 160, 90))):
+    for (name, p), c in zip(S.PLANES.items(), itertools.cycle(((90, 210, 255), (140, 255, 120), (255, 160, 90)))):
         if f <= p.get("until", 9999): draw(o, P.quad(name, f), c, 8)
     return cv2.addWeighted(a, .3, o, .7, 0)
 
@@ -52,7 +52,7 @@ def frame(i):
     if name == "filmed": return lay(filmed(min(int(t * fps + .01) + 1, P.N)), *say, t + .3)
     if name == "film": return read("frames", min(int(t * fps + .01) + 1, S.END))
     if name == "track": return lay(tracked(1 + int(e * .7 * P.N)), *say, t)
-    if name == "clean": f = a0 + int(e * (min(b0, P.N) - a0)); return lay(wipe(filmed(f), read("bare", f), (e - .1) / .6), *say, t)
+    if name == "clean": s = min(a0, P.N); f = s + int(e * (min(b0, P.N) - s)); return lay(wipe(filmed(f), read("bare", f), (e - .1) / .6), *say, t)
     if name == "things": f = a0 + int(e * (b0 - a0)); return lay(wipe(things(f), read("frames", f), (e - .5) / .35), *say, t)
     if name == "water": f = min(S.WATER["start"] + 38 + int(t * fps * .7), S.END); return lay(wipe(clay(f), read("frames", f), (e - .45) / .35), *say, t)
     a = read("frames", min(S.END - int((1 - e) * long * fps * .5), S.END)) * (1 - .55 * clip(t / .4)); l = Image.new("L", (w, h)); d = ImageDraw.Draw(l)

@@ -113,10 +113,10 @@ def frame(f):
     if PIC:
         q = P.quad(PIC, f); K = content(f); H = P.unit(PIC, f); inside = q[:, 0].min() < w and q[:, 1].min() < h and q.max(0).min() > 0
         if inside:                                                      # 1. the old picture goes: the wall's light is carried across from its rim
-            s = sharpness(f, photo); e = 14 + 2.2 * s; m = poly(q + np.array([[-e, -e], [e, -e], [e, e], [-e, e]]), 3 + s / 2)[..., None]; y0, y1 = int(np.clip(q[:2, 1].mean() - e - 12, 0, h - 30)), int(np.clip(q[2:, 1].mean() + e + 2, 30, h - 1))
+            s = sharpness(f, photo); e = 14 + 2.2 * s; m = poly(q + np.array([[-e, -e], [e, -e], [e, e], [-e, e]]), 3 + s / 2)[..., None] * (1 - near); y0, y1 = int(np.clip(q[:2, 1].mean() - e - 12, 0, h - 30)), int(np.clip(q[2:, 1].mean() + e + 2, 30, h - 1))
             A, B = [cv2.blur(out[max(a, 0):b].mean(0)[None], (161, 1)) for a, b in ((y0 - 12, y0 + 12), (y1, min(y1 + 24, h)))]; r0, r1 = int(np.clip(q[:, 1].min() - e - 30, 0, h)), int(np.clip(q[:, 1].max() + e + 30, 0, h)); t = np.clip((yy[r0:r1, :1] - y0) / max(y1 - y0, 1), 0, 1)[..., None]; out[r0:r1] += (A * (1 - t) + B * t - out[r0:r1]) * m[r0:r1]
         was = LAST_LIGHT if was is None else was                        # 2. the room is lit by the new one
-        gain = np.clip(.10 + .90 * K.mean((0, 1)) / np.maximum(was, .004), .12, 6); far = np.exp(-np.maximum(np.maximum(q[:, 0].min() - xs, xs - q[:, 0].max()).clip(0) / 900, np.maximum(q[:, 1].min() - ys, ys - q[:, 1].max()).clip(0) / 1100)); out *= 1 + wide(np.float32(far[..., None] * (gain - 1))) * (1 - near)
+        gain = np.ones(3) if was is None else np.clip(.10 + .90 * K.mean((0, 1)) / np.maximum(was, .004), .12, 6); far = np.exp(-np.maximum(np.maximum(q[:, 0].min() - xs, xs - q[:, 0].max()).clip(0) / 900, np.maximum(q[:, 1].min() - ys, ys - q[:, 1].max()).clip(0) / 1100)); out *= 1 + wide(np.float32(far[..., None] * (gain - 1))) * (1 - near)
     things = P.travellers(f) if not BARE else {}
     if things:                                                          # 3. the light of what flies past: smooth, so an eighth of the size is enough
         up = np.ones((*xs.shape, 3), np.float32); add = np.zeros_like(up)
@@ -133,7 +133,7 @@ def frame(f):
     if STEADY:                                                          # the room without what stands in front: the water mirrors and bends this
         k = blur(np.float32(cv2.dilate(near, np.ones((21, 21)))), 4)[..., None]; ok = np.float32((cv2.dilate(near, np.ones((25, 25))) < .02) & (yy > P.quad(PIC, f)[2:, 1].mean() - .2 * h)); q = lambda z: cv2.resize(blur(small(z), 12) + .001 * blur(small(z), 60), (w, h)); return np.float32(out * (1 - k) + q(out * ok[..., None]) / np.maximum(q(ok), 1e-6)[..., None] * k)
     path = f"wet/{f:04d}.exr"
-    if S.WATER and not BARE and os.path.exists(path):                   # 6. the same room with the water in it, behind what stands in front
+    if S.WATER and not BARE and f >= S.WATER["start"] and os.path.exists(path):                   # 6. the same room with the water in it, behind what stands in front
         d = P.drift(f); sill = P.Q[PIC][-1][2:, 1].mean(); k = shift(np.clip((yy - sill + 16) / 16, 0, 1) , d)[..., None] * (1 - near); out = out * (1 - k) + shift(cv2.imread(path, -1)[..., :3], d) * k
     o = SHOW[np.uint16(np.sqrt(np.clip(out, 0, 3.999)) * 32767.5)]; g = np.random.default_rng(f).standard_normal((h // 2, w // 2, 3), np.float32); o += wide(g) * np.float32(NOISE * (1.5 if f > P.N - 6 else .9))
     z = 1 + .05 * np.clip((f - P.N) / 150, 0, 1.5) ** 1.3               # 7. the camera's noise, and a slow step in over the held end

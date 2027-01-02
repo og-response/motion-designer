@@ -11,7 +11,8 @@ tone = "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=hable:de
 os.makedirs("plate", exist_ok=True); os.makedirs("out", exist_ok=True); os.makedirs("cache", exist_ok=True)
 for old in os.listdir("plate"): os.remove(os.path.join("plate", old))
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-map", "0:v:0", "-vf", f"{tone}fps={S.FPS},scale={S.W}:{S.H}:force_original_aspect_ratio=increase,crop={S.W}:{S.H},format=rgb24", "plate/%04d.png"], check=True)
-if os.path.exists("cache/held.npy"): os.remove("cache/held.npy")
+for old in ("cache/held.npy", "cache/room.wav"):
+    if os.path.exists(old): os.remove(old)
 subprocess.run(["ffmpeg", "-v", "quiet", "-y", "-i", video, "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", "cache/room.wav"])     # no sound in it: no file
 names = sorted(os.listdir("plate")); small = []; said = []
 for n in names:
