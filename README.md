@@ -148,6 +148,7 @@ numbers instead of adjectives.
 | reels | two finished cinematic films to change with a prompt, a desert after sunset and a street in the rain; deserts, seas and towns at five hours of the day, a car, a worm, a shark, sand, spray and rain, and sound from the same numbers as the picture |
 | 3D | with Blender 5 on the computer: shots modelled, moved and lit in code; a flat draft of the whole cut within minutes, smoke, sparks, cloth and figures with a skeleton, and a check for missing and odd frames |
 | vfx | your own clip, tracked: screens cleaned and replaced, 3D things that fly through the room, water that pours out of a picture and floods it, each lit by the others; and a second video that shows how it was done |
+| giant | your own clip, its camera solved in 3D from the picture alone: the ground breaks into solid blocks that fall, float and pile up, an armoured beast climbs out of it, snow is carried by the air it moves and water runs off it |
 | finish | one pass on the graphics chip: grade, halation, grain, light, and transitions through the camera, all functions of time |
 | voiceover | lines on the timeline in a local voice (Kokoro or Chatterbox, `say` for drafts), mixed at −16 LUFS over ducked music |
 | checks | every frame is drawn and read by a program before anyone looks at a picture |
@@ -182,8 +183,8 @@ does them: small items floating in a dark void, purple gradients, everything fad
 ```
 skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
-  reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup, vfx
-  templates/     the shared engine and starters: reel, street, photoreal, vfx, blender, blank, mobile, desktop, story, letters, overlay, cover
+  reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup, vfx, giant
+  templates/     the shared engine and starters: reel, street, photoreal, vfx, giant, blender, blank, mobile, desktop, story, letters, overlay, cover
   scripts/       new_film, check, blender, render, score, band, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template

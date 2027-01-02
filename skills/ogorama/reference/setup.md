@@ -14,7 +14,7 @@ bash $SKILL_DIR/scripts/install.sh <tool> --dry-run      # the exact command an 
 | blood-sound (150 MB to download, 25 MB kept) | optional | the score played by modelled instruments: `band.mjs`; needs Clang to build |
 | uv | only for the three below | builds their separate Python environments |
 | ffmpeg, numpy | optional | `unique.py`: comparing the film with other videos |
-| opencv, scipy, pillow (`pip install opencv-python scipy pillow`) | optional | with ffmpeg and numpy: `vfx`, new things in real footage |
+| opencv, scipy, pillow (`pip install opencv-python scipy pillow`) | optional | with ffmpeg and numpy: `vfx` and `giant`, new things in real footage |
 | kokoro (0.6 GB), chatterbox (4 GB) | optional | a finished voiceover |
 | acestep (11 GB) | optional | recorded-sounding music; `score.mjs` needs nothing |
 

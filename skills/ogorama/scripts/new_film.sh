@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|photoreal|vfx|overlay|cover]" >&2; exit 2; fi
+if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|photoreal|vfx|giant|overlay|cover]" >&2; exit 2; fi
 dir="$1"
 kind="${2:-mobile}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "$kind" in
-  mobile | desktop | story | blank | letters | blender | reel | street | photoreal | vfx | overlay | cover) ;;
-  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, vfx, overlay or cover, not $kind" >&2; exit 2 ;;
+  mobile | desktop | story | blank | letters | blender | reel | street | photoreal | vfx | giant | overlay | cover) ;;
+  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, vfx, giant, overlay or cover, not $kind" >&2; exit 2 ;;
 esac
 if [ -d "$dir/src" ] && [ -n "$(ls -A "$dir/src")" ]; then
   echo "$dir/src is not empty; not overwriting it" >&2
@@ -24,6 +24,14 @@ if [ "$kind" = vfx ]; then                                          # new things
   cp -R "$here/../templates/vfx/." "$dir/"
   printf 'plate/\ncache/\nthings/\nbase/\nbare/\nwet/\nclay/\nframes/\nsplit/\nfilm/\nout/\n*.[mM][oO][vV]\n*.[mM][pP]4\n*.[mM]4[vV]\n*.[mM][kK][vV]\n*.[wW][eE][bB][mM]\n*.[aA][vV][iI]\n' > "$dir/.gitignore"
   echo "vfx shot started in $dir. Next: bash $dir/film.sh take <video>, or film.sh sample to try it without one"
+  exit 0
+fi
+if [ "$kind" = giant ]; then                                        # a creature that breaks out of the ground of real footage
+  mkdir -p "$dir/src"
+  cp -R "$here/../templates/giant/." "$dir/"
+  for f in take chip mix; do cp "$here/../templates/vfx/src/$f.py" "$dir/src/"; done
+  printf 'plate/\ncache/\ncg/\nlayers/\nframes/\nsplit/\nout/\n*.[mM][oO][vV]\n*.[mM][pP]4\n*.[mM]4[vV]\n*.[mM][kK][vV]\n*.[wW][eE][bB][mM]\n*.[aA][vV][iI]\n' > "$dir/.gitignore"
+  echo "giant shot started in $dir. Next: bash $dir/film.sh take <video>, or film.sh sample to try it without one"
   exit 0
 fi
 mkdir -p "$dir/src" "$dir/audio" "$dir/out" "$dir/dist"
