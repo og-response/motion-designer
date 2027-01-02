@@ -57,7 +57,7 @@ window.CRAFT = (() => {
       b.ok = b.el.closest("[data-ok]")?.dataset.ok || "";
       b.id = idOf(b.el);
       if (b.box[2] < 0 || b.box[3] < 0 || b.box[0] > W || b.box[1] > H) continue;
-      if (covered(b, origin, k, style)) continue;
+      if (STUDIO.hidden(b.el, b.box) || covered(b, origin, k, style)) continue;
       list.push(b);
     }
     return list;
