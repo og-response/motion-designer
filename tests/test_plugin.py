@@ -736,6 +736,64 @@ print('SAID', json.dumps([N, [shot(k * BAR)[1] for k in range(BARS)], [q.level(v
         self.assertEqual(float(re.search(r"SEAM ([\d.]+)", said)[1]), 0)
 
 
+HAVE_VFX = HAVE_NUMPY and all(importlib.util.find_spec(m) for m in ["cv2", "scipy", "PIL"]) and shutil.which("ffmpeg")
+
+
+class VfxKit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("vfx", "vfx")
+
+    def test_the_kit_is_whole_and_every_file_parses(self):
+        files = sorted(self.folder.rglob("*.py"))
+        self.assertGreater(len(files), 10)
+        for file in files:
+            compile(file.read_text("utf-8"), str(file), "exec")
+        run("bash", "-n", self.folder / "film.sh")
+        ignored = (self.folder / ".gitignore").read_text("utf-8")
+        for made in ["plate/", "frames/", "cache/", "out/"]:
+            self.assertIn(made, ignored, "the user's clip must never be committed by accident")
+        subprocess.run(["git", "init", "-q", str(self.folder)], check=True)
+        clips = ["clip.mov", "IMG_1.MOV", "take.mp4", "plate/0001.png"]
+        found = subprocess.run(["git", "check-ignore", *clips], cwd=self.folder, capture_output=True, text=True).stdout.split()
+        self.assertEqual(found, clips)
+
+    def test_the_guide_names_only_commands_and_files_the_kit_has(self):
+        guide = (SKILL / "reference/vfx.md").read_text("utf-8")
+        kit = (self.folder / "film.sh").read_text("utf-8")
+        for command in set(re.findall(r"(?<!new_)film\.sh ([a-z]+)", guide)):
+            self.assertRegex(kit, rf"(?m)^  {command}\)", command)
+        for file in set(re.findall(r"`(\w+\.py)`", guide)):
+            self.assertTrue((self.folder / "src" / file).exists(), file)
+
+    @unittest.skipUnless(HAVE_VFX, "needs ffmpeg, numpy, opencv, scipy and pillow")
+    def test_the_track_finds_the_planes_and_the_old_picture_goes(self):
+        folder = new_film("vfxrun", "vfx")
+        run("bash", folder / "film.sh", "sample")
+        run("bash", folder / "film.sh", "track")
+        run("bash", folder / "film.sh", "look", "1,62")
+        code = """import cv2, json, numpy as np
+a, b = np.load("cache/track.npz"), np.load("cache/truth.npz"); worst = {}
+for k in a.files:
+    q = b[k]; seen = ((q > 0) & (q < [1080, 1920])).all(2); worst[k] = float(np.linalg.norm(a[k] - q, axis=2)[seen].max())
+old, new = cv2.imread("plate/0062.png").astype(float), cv2.imread("frames/0062.png").astype(float); change = np.abs(old - new).mean(2)
+print(json.dumps([worst, change[650:1150, 500:1000].mean(), cv2.imread("frames/0001.png").shape]))"""
+        worst, change, shape = json.loads(subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, capture_output=True, text=True, check=True).stdout)
+        self.assertLess(max(worst.values()), 9, worst)
+        self.assertGreater(change, 15)
+        self.assertEqual(shape, [1920, 1080, 3])
+        code = """import json, shot as S, comp as C, numpy as np
+x, y = np.int32(C.P.quad(C.PIC, 62).mean(0)); S.FRONT = [[[x - 90, y - 90], [x + 90, y - 90], [x + 90, y + 90], [x - 90, y + 90]]]
+kept = np.abs(C.frame(62)[y - 40:y + 40, x - 40:x + 40].astype(float) - C.raw(62)[y - 40:y + 40, x - 40:x + 40]).mean()
+C.light = lambda f, p: None; C.LAST_LIGHT = None; C.frame(62); print(json.dumps(kept))"""
+        p = subprocess.run([sys.executable, "-B", "-c", code], cwd=folder, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "src"})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertLess(json.loads(p.stdout), 12, "what stands in front of the picture stays")
+        (folder / "cache/room.wav").write_bytes(b"the clip before")
+        run("bash", folder / "film.sh", "take", "cache/sample.mp4")     # it has no sound
+        self.assertFalse((folder / "cache/room.wav").exists(), "the sound of the clip before this one")
+
+
 @unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
 class BlenderFilm(unittest.TestCase):
     @classmethod
