@@ -246,12 +246,13 @@ function cutShots(cut) {
 }
 function showCut(el, t, cut, folder = "..") {
   FILM.played = true;
+  FILM.cuts ||= cutShots(cut).filter((s, i, all) => i && !s.melt && s.name !== all[i - 1].name).map((s) => s.at);
   const f = clamp(Math.round(t * cut.fps), 0, FILM.frames - 1), shots = cutShots(cut), i = shots.findLastIndex((x) => x.at <= f), s = shots[i], over = el.nextElementSibling;
   const put = (img, shot) => {
     const name = `${shot.name}_${String(shot.first + f - shot.at).padStart(4, "0")}.png`;
     if (img.dataset.frame === name) return;
     img.dataset.frame = name;
-    const load = (from) => { img.src = `${folder}/${from}/${name}`; return img.decode(); };
+    const load = (from) => { img.src = `${folder}/${from}/${name}`; img.dataset.from = from; return img.decode(); };
     PENDING.push(load("frames").catch(() => load("draft")).catch(() => { img.dataset.frame = ""; throw new Error(`no frame ${name}: blender.mjs draft or render makes it`); }));
   };
   put(el, s);

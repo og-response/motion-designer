@@ -40,7 +40,7 @@ node $SKILL_DIR/scripts/score.mjs score.json audio/edit      # audio/edit.wav an
 ```bash
 bash $SKILL_DIR/scripts/install.sh blood-sound            # once, after the user's yes: downloads about 150 MB, builds for a minute, keeps 25 MB
 node $SKILL_DIR/scripts/band.mjs score.json audio/edit    # audio/edit.wav and .m4a, −16 LUFS, about ten seconds
-node $SKILL_DIR/scripts/band.mjs list                     # 209 instruments, 16 drum kits, 240 noises
+node $SKILL_DIR/scripts/band.mjs list                     # all 209 instruments with what each sounds like, 16 drum kits, 240 noises: search it, do not read it
 ```
 
 It is built with Clang: on a Mac the Xcode command line tools have it (Apple silicon), on Linux `clang` and `lld`, on Windows LLVM and the Visual Studio Build Tools. The script checks first and says what is missing. Where it cannot be built, `score.mjs` plays the same file.
@@ -53,7 +53,7 @@ Three keys more than `score.mjs` knows, which it leaves alone:
 "sfx": [ [13, "steam_hiss", -6, 2], [17, "glass_clink"] ]
 ```
 
-- `players`: an instrument for a layer, for `lead`, `stab`, `bell`. Without it: cello, tape strings, chamber strings, Rhodes, nylon guitar, harp, electric bass, taiko, vibraphone. `kit`: `studio_tight`; also `jazz_brush` (brushes and a ride), `lofi_dusty`, `punchy_funk`, `cinematic`, `orchestral`.
+- `players`: an instrument for a layer, for `lead`, `stab`, `bell`. Without it: cello, tape strings, chamber strings, Rhodes, nylon guitar, harp, electric bass, taiko, vibraphone. A name it does not know is answered with the nearest ones. `kit`: `studio_tight`; also `jazz_brush` (brushes and a ride), `lofi_dusty`, `punchy_funk`, `cinematic`, `orchestral`.
 - `lead`: `[beat, note, beats, level]`, a melody. Leave it out under words or a voice. `sfx`: `[beat, noise, dB, beats]`, on the picture.
 - Every part is set to its loudness after it is played, so a level means the same for every instrument.
 - To place hundreds of noises by the picture, write the cue sheet yourself, as [Nine Bars](https://github.com/og-response/motion-designer/tree/main/examples/nine-bars) does; `--cues` shows what one looks like.
@@ -65,7 +65,7 @@ python3 $SKILL_DIR/scripts/beats.py audio/source/track.mp3 --json audio/grid.jso
 python3 $SKILL_DIR/scripts/music_edit.py audio/source/track.mp3 audio/grid.json --from-bar 4 --bars 25 --out audio/edit
 ```
 
-- `beats.py` prints the tempo, where bar 1 starts, and a row per bar: loudness with `drop` and `breakdown`, `hits` a beat, `bright`, `fill` (a bed stays under 30 %), `crest`. If the downbeat is `uncertain` or a section starts a beat off the bar lines in the table, move `bar1` in the JSON by one beat. `--beats-per-bar 3` for a waltz.
+- `beats.py` prints the tempo, where bar 1 starts, and a row per bar: loudness with `drop` and `breakdown`, `hits` a beat, `bright`, `fill` (a bed stays under 30 %), `crest`. If the downbeat is `uncertain` or a section starts a beat off the bar lines in the table, move `bar1` in the JSON by one beat. `--beats-per-bar 3` for a waltz. `--bpm 96` when the tempo is known: soft music without drums can be misheard, and a score of your own says it itself.
 - The reveal sits on a downbeat of the film (1, 5, 9 …): start bar = drop bar − (reveal beat − 1) / 4. Begin and end on phrase edges.
 - `music_edit.py` cuts whole bars to whole frames and prints `BPM`, `BEATS` and the film beat of each drop. Cut only on bar lines; never stretch, re-pitch or splice inside a bar. If the story needs more time, change the holds.
 - Keep the original in `audio/source/` and write `audio/SOURCE.md`: title, artist, address, licence, bars used.
@@ -107,4 +107,4 @@ python3 $SKILL_DIR/scripts/sfx.py audio/cues.json --key "D minor" --music audio/
 
 ## Check
 
-`audio.mjs lufs audio/edit.wav` is −16 ± 0.5. `check.mjs` prints the beats the cuts fall on. Listen for the arc in the bar table of `beats.py`: the loudest bar is the picture you built the film for. You cannot hear it, so say that to the user and invite their ear.
+`audio.mjs lufs audio/edit.wav` is −16 ± 0.5. `check.mjs` prints the beats the cuts fall on. Look for the arc in the bar table of `beats.py --bpm <the score's>`: the loudest bar is the picture you built the film for. You cannot hear it, so say that to the user and invite their ear.

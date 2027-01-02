@@ -16,7 +16,7 @@
       "name": "ogorama",
       "source": "./",
       "description": "Films from one line of text: cinematic 3D reels, launch films, trailers, titles, explainers and covers, with an original score, checks on every frame and MP4, with only Chrome, Node and Python (Blender for 3D).",
-      "version": "3.2.0",
+      "version": "3.2.1",
       "category": "design",
       "keywords": ["video", "ogorama", "motion-designer", "reel", "3d", "launch-film", "motion-design", "music", "voiceover"]
     }
