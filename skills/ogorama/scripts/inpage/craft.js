@@ -3,6 +3,7 @@
 // data-ui on an element: a drawn screen, whose own small text is not copy to be read.
 // data-ok="size hold overlap cut contrast" on an element: this one is meant to be like that.
 window.CRAFT = (() => {
+  // studio.js may have dealt the stage out into several layers, each with the same id, all in the same parent.
   const stage = document.getElementById("stage");
   const { W, H, FPS, BPM, frames, overlay, loop } = window.FILM_INFO;
   const SHORT = Math.min(W, H), EVERY = Math.max(1, Math.round(FPS / 8)), STEP = EVERY / FPS;
@@ -14,19 +15,19 @@ window.CRAFT = (() => {
     const css = new Map(), box = new Map(), origin = stage.getBoundingClientRect(), k = origin.width / W || 1;
     const style = (el) => css.get(el) || css.set(el, getComputedStyle(el)).get(el);
     const rect = (el) => box.get(el) || box.set(el, el.getBoundingClientRect()).get(el);
-    const blocks = new Map(), walk = document.createTreeWalker(stage, NodeFilter.SHOW_TEXT);
+    const blocks = new Map(), walk = document.createTreeWalker(stage.parentElement, NodeFilter.SHOW_TEXT);
     for (let n; (n = walk.nextNode());) {
       const el = n.parentElement;
       if (style(el).visibility !== "visible") continue;
       let block = el;
-      while (block !== stage && style(block).display.startsWith("inline")) block = block.parentElement;
+      while (block.id !== "stage" && style(block).display.startsWith("inline")) block = block.parentElement;
       if (!n.data.trim()) { if (blocks.has(block)) blocks.get(block).text += " "; continue; }
       let alpha = 1, x0 = -1e9, y0 = -1e9, x1 = 1e9, y1 = 1e9;
       for (let e = el; e && e !== stage.parentElement; e = e.parentElement) {
         const s = style(e);
         if (s.display === "none") { alpha = 0; break; }
         alpha *= Number(s.opacity);
-        if (e !== stage && (s.overflowX !== "visible" || s.clipPath.startsWith("inset"))) { const r = rect(e); x0 = Math.max(x0, r.left); x1 = Math.min(x1, r.right); y0 = Math.max(y0, r.top); y1 = Math.min(y1, r.bottom); }
+        if (e.id !== "stage" && (s.overflowX !== "visible" || s.clipPath.startsWith("inset"))) { const r = rect(e); x0 = Math.max(x0, r.left); x1 = Math.min(x1, r.right); y0 = Math.max(y0, r.top); y1 = Math.min(y1, r.bottom); }
       }
       if (alpha < 0.05) continue;
       const range = document.createRange();
@@ -56,7 +57,7 @@ window.CRAFT = (() => {
       b.ok = b.el.closest("[data-ok]")?.dataset.ok || "";
       b.id = idOf(b.el);
       if (b.box[2] < 0 || b.box[3] < 0 || b.box[0] > W || b.box[1] > H) continue;
-      if (covered(b, origin, k, style)) continue;
+      if (STUDIO.hidden(b.el, b.box) || covered(b, origin, k, style)) continue;
       list.push(b);
     }
     return list;
@@ -74,7 +75,7 @@ window.CRAFT = (() => {
       if (hit === b.el || b.el.contains(hit) || hit.contains(b.el)) return false;
       const s = style(hit);
       let a = 1;
-      for (let e = hit; e && e !== stage; e = e.parentElement) a *= Number(style(e).opacity);
+      for (let e = hit; e && e.id !== "stage"; e = e.parentElement) a *= Number(style(e).opacity);
       const drawn = hit instanceof SVGGeometryElement && s.fill !== "none" && alphaOf(s.fill) * Number(s.fillOpacity) > 0.9 && !s.fill.startsWith("url");
       if (a > 0.9 && (drawn || /^(IMG|VIDEO|CANVAS)$/.test(hit.tagName) || (s.backgroundColor !== "rgba(0, 0, 0, 0)" && alphaOf(s.backgroundColor) > 0.9))) return true;
     }
@@ -157,7 +158,7 @@ window.CRAFT = (() => {
       const t = todo[0].when, group = todo.filter((r) => r.when <= t + 0.001 || r.stills.some((x) => Math.abs(x - t) < 0.001));
       group.forEach((r) => todo.splice(todo.indexOf(r), 1));
       const read = async (css) => { if (css) document.head.append(css); try { const c = await STUDIO.frame(t), g = STUDIO.canvas(c.width, c.height).getContext("2d", { willReadFrequently: true }); g.drawImage(c, 0, 0); return g; } finally { if (css) css.remove(); } };
-      const withText = await read(), sketch = [...stage.querySelectorAll("img[data-from=draft]")].some((e) => getComputedStyle(e).visibility === "visible");
+      const withText = await read(), sketch = [...document.querySelectorAll("#stage img[data-from=draft]")].some((e) => getComputedStyle(e).visibility === "visible");
       const boxes = texts().filter((b) => group.some((r) => r.id === b.id));
       // The letters themselves are where white and black text differ, whatever lies behind them.
       const without = await read(hide), light = await read(white), dark = await read(black);

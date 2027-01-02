@@ -42,5 +42,5 @@ world.draw({ eye, pitch, yaw, roll, fov, focus, aperture, exposure, values: { â€
 - The top-level names of `device.js` (`letterWorld`, `inked`, `curve`, `gridIndex`, `KEYWORDS`, `GLYPH_â€¦`) are taken; a film that declares one again shows up as "build is not defined".
 - A thing seen against the page needs a hole in the text or a shadow, not more brightness.
 - At the horizon thousands of letters share a pixel: fade them with distance, leave out every second line far away, and let the mesh take over.
-- The letters' canvas is the lowest layer of the stage, and the render takes it straight from the graphics chip (`data-behind`). Captions go over it; nothing in the page can go under it.
+- The letters' canvas is the lowest layer of the stage, and the render takes it straight from the graphics chip (`data-behind`). Captions go over it; nothing in the page can go under it. For a canvas between two layers of the page there is `data-own` ([effects](effects.md#pictures-and-depth)).
 - `--final` draws every frame at 8 moments and four times the pixels. Several Chromes share the work (`--jobs`): `breach`, 960 frames, takes half a minute on a fast desktop. Look at stills first all the same. Add `--cinema` when the picture is dark: without it a night sky changes its tint.

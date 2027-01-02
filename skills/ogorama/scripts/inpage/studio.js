@@ -8,6 +8,10 @@ window.STUDIO = (() => {
   // A canvas the graphics chip draws, marked data-behind, is the lowest layer of the stage. It is taken from the chip
   // directly: photographed with the page, a large one costs 40 ms a time and now and then comes out black.
   let behind = [...stage.querySelectorAll("canvas[data-behind]")];
+  // Full-size canvases marked data-own lie between the layers of the stage, as many as the film needs. They are laid over those
+  // layers here and never photographed as a part of the page: after some hundred pictures of an element that holds a live
+  // WebGL canvas Chrome stops dead.
+  let layers = null;
   let S = 1, O = 1, live = null, ctx = null, acc = null, out = null, octx = null, look = null, under = null, direct = false;
   const canvas = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
   const b64 = (bytes) => {
@@ -43,14 +47,97 @@ window.STUDIO = (() => {
       await new Promise((r, x) => { under.onloadeddata = r; under.onerror = () => x(new Error(`Chrome cannot decode ${underUrl}`)); });
     }
     if (direct) {
-      const ground = stage.style.background;
+      const whole = [...stage.childNodes], inline = stage.style.cssText;
       if (behind.length) { behind.forEach((c) => { c.style.visibility = "hidden"; }); stage.style.setProperty("background", "transparent", "important"); }
-      try { await seek(0); await paint(); } catch (e) {
+      split();
+      try { await seek(0); if (layers) follow(); await paint(); } catch (e) {
         direct = false; live.after(stage); live.remove();
-        behind.forEach((c) => { c.style.visibility = ""; }); behind = []; stage.style.background = ground;
+        if (layers) stage.append(...whole);
+        layers = null; behind.forEach((c) => { c.style.visibility = ""; }); behind = []; stage.style.cssText = inline;
       }
     }
     return { direct, look: !!look, under: under && under.duration };
+  }
+
+  // What lies before a data-own canvas moves into a shell, a copy of the empty stage; what comes after the last one stays in the stage.
+  function split() {
+    const own = new Map([...stage.children].filter((e) => e.matches("canvas[data-own]")).map((c) => [c, measured(c)]));
+    if (!own.size) return;
+    layers = [];
+    ground.background = stage.style.background;
+    let shell = stage.cloneNode(false);
+    for (const e of [...stage.childNodes]) {
+      if (!own.has(e)) { shell.append(e); continue; }
+      layers.push({ shell }, { canvas: e, ...own.get(e) });
+      live.insertBefore(shell, stage);
+      e.remove();
+      shell = stage.cloneNode(false);
+    }
+    stage.append(...shell.childNodes);
+    layers.push({ shell: stage });
+    follow();
+  }
+  // Out of the page a canvas has no box and no stylesheet: keep its box, also of one that starts hidden, and what it is without inline style.
+  function measured(c) {
+    const inline = c.style.cssText;
+    for (const p of ["display", "visibility", "opacity"]) c.style.removeProperty(p);
+    const { display, visibility, opacity } = getComputedStyle(c), sheet = { display, visibility, opacity };
+    c.style.setProperty("display", "block", "important");
+    const box = [c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight];
+    c.style.cssText = inline;
+    return { box, sheet };
+  }
+  // The film holds on to the stage, which is now the top layer: what it does to the stage reaches the shells below. Only the lowest
+  // layer has a ground.
+  const ground = document.createElement("i").style;
+  let followed = "";
+  function follow() {
+    const said = () => [...stage.attributes].map((a) => `${a.name}=${a.value}`).join("\n"), s = stage.style;
+    if (said() === followed) return;
+    const given = [...s].filter((p) => p.startsWith("background-") && s.getPropertyPriority(p) !== "important");
+    if (!s.backgroundColor) ground.background = "";
+    for (const p of given) ground.setProperty(p, s.getPropertyValue(p));
+    Object.assign(s, { position: "absolute", left: 0, top: 0 });
+    s.setProperty("background", "transparent", "important");
+    for (const [i, { shell }] of layers.entries()) {
+      if (!shell || shell === stage) continue;
+      for (const a of [...shell.attributes]) if (!stage.hasAttribute(a.name)) shell.removeAttribute(a.name);
+      for (const a of stage.attributes) shell.setAttribute(a.name, a.value);
+      if (i || behind.length) continue;
+      shell.style.removeProperty("background");
+      for (const p of ground) shell.style.setProperty(p, ground.getPropertyValue(p));
+    }
+    followed = said();
+  }
+  const shown = ({ canvas: c, sheet }) => {
+    const is = (p) => c.style[p] || sheet[p];
+    return is("visibility") === "hidden" || is("display") === "none" ? 0 : Number(is("opacity"));
+  };
+  function lay(l) {
+    if (l.shell) return ctx.drawElementImage(l.shell, 0, 0);
+    ctx.globalAlpha = shown(l);
+    if (ctx.globalAlpha) ctx.drawImage(l.canvas, ...l.box.map((v) => v * S));
+    ctx.globalAlpha = 1;
+  }
+  // Do the data-own canvases above an element hide the box [x0, y0, x1, y1] of the stage? The page cannot tell, they are not in it.
+  // Reading a canvas back from the graphics chip is slow, so it happens once a frame: a map of how solid each 8 x 8 px of it is.
+  const solid = new Map();
+  function hidden(el, [x0, y0, x1, y1]) {
+    const from = layers ? layers.findIndex((l) => l.shell && l.shell.contains(el)) : -1;
+    if (from < 0) return false;
+    if (!solid.has(from)) {
+      const above = layers.slice(from).filter((l) => l.canvas && shown(l));
+      const g = above.length ? canvas(Math.ceil(W / 8), Math.ceil(H / 8)).getContext("2d", { willReadFrequently: true }) : null;
+      for (const l of above) { g.globalAlpha = shown(l); g.drawImage(l.canvas, ...l.box.map((v) => v / 8)); }
+      solid.set(from, g && g.getImageData(0, 0, g.canvas.width, g.canvas.height));
+    }
+    const map = solid.get(from);
+    if (!map) return false;
+    const span = (a, b, n) => { const p = Math.min(n - 1, Math.max(0, Math.round(a / 8))); return [p, Math.min(n, Math.max(p + 1, Math.round(b / 8)))]; };
+    const [l, r] = span(x0, x1, map.width), [t, b] = span(y0, y1, map.height);
+    let n = 0;
+    for (let y = t; y < b; y++) for (let x = l; x < r; x++) n += map.data[(y * map.width + x) * 4 + 3] > 230;
+    return n > 0.9 * (r - l) * (b - t);
   }
 
   const paint = () => new Promise((resolve, reject) => {
@@ -59,7 +146,7 @@ window.STUDIO = (() => {
       try {
         ctx.reset();
         for (const c of behind) ctx.drawImage(c, c.offsetLeft * S, c.offsetTop * S, c.offsetWidth * S, c.offsetHeight * S);
-        ctx.drawElementImage(stage, 0, 0);
+        if (layers) layers.forEach(lay); else ctx.drawElementImage(stage, 0, 0);
         resolve();
       } catch (e) { reject(e); }
     };
@@ -67,7 +154,7 @@ window.STUDIO = (() => {
   });
   // Without drawElementImage the driver sends each picture in as a PNG.
   async function grab(t, png) {
-    if (direct) { await seek(t); if (clips) await paint(); return paint(); }
+    if (direct) { await seek(t); solid.clear(); if (layers) follow(); if (clips) await paint(); return paint(); }
     const bmp = await createImageBitmap(new Blob([bytes(png)], { type: "image/png" }));
     ctx.reset();
     ctx.drawImage(bmp, 0, 0, live.width, live.height);
@@ -238,5 +325,5 @@ window.STUDIO = (() => {
     return { psnr, tint, loop: db(first, last), width: v.videoWidth, height: v.videoHeight, duration: v.duration };
   }
 
-  return { mount, frame, open, step, still, newSheet, tile, pages, against, small, apart, times, b64, bytes, canvas, png, get direct() { return direct; }, get live() { return live; } };
+  return { mount, frame, open, step, still, newSheet, tile, pages, against, small, apart, hidden, times, b64, bytes, canvas, png, get direct() { return direct; }, get live() { return live; } };
 })();

@@ -9,6 +9,7 @@ In every film: `fx.js` (functions of `t`) and `look.js` (one pass over the finis
 | `plane(key, src, { bleed, at, css })` *markup* + `planes({ far: 0.35, hero: 1, front: 1.3 }, { x, y, s, r })` | one camera over flat pictures at different depths: ground 0.05–0.3, rear 0.4, subject 1, front 1.2–1.4. `bleed` is how much larger than the frame the picture is; an error says how much a move needs |
 | `motesLayer(key)` *markup* + `motes($.key, t, { n, color, size, rise, sway, wind, alpha, camera })` | dust, embers, spores, bubbles in the air of a picture; `rise` below 0 falls |
 | `clipLayer(key, src)` *markup* + `clip($.key, t, { from, rate })` | a video file inside the film, exact to the frame |
+| `<canvas data-own>` *markup*, a direct child of the stage | a canvas you draw yourself with WebGL (a swarm, sparks, water) between the layers of the page: what comes before it in the stage lies under it, what comes after lies over it, and there may be several. Inside the page a live WebGL canvas stops Chrome dead after some hundred frames. Ask for `preserveDrawingBuffer: true`, never call `gl.finish()` (Chrome then keeps every picture it was handed, some 11 GB of card memory instead of 2), and hide or fade the canvas with its own inline style; CSS transforms on it are not seen |
 | `kenBurns(el, t, t0, t1, from, to)` | a slow push over one photo |
 | `moveCamera(el, { x, y, s, r })`, `shake(t, t0, dur, amp)`, `handheld(t, amp)` | move a layer; a hit that settles; a constant small drift. The last two return `{ x, y, r }` |
 
