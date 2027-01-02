@@ -2,7 +2,7 @@
 
 Describe a video in one line and get the finished file. Ogorama is an agent skill for Claude Code and Codex that
 makes videos on its own, by code: cinematic 3D reels of things nobody could film, launch films and trailers for apps
-and games, titles, kinetic type, explainers, data and music videos, graphics over footage, covers and thumbnails.
+and games, titles, kinetic type, explainers, data and music videos, VFX in footage you filmed, graphics over it, covers and thumbnails.
 It directs the film, models what is in it, makes the pictures it is missing, writes the music and the sounds, times
 every move to them, checks every frame in code and renders to MP4.
 
@@ -133,6 +133,7 @@ Type `/ogorama` and say what you need; for a film of your app, in its repository
 - "Add an English voiceover and captions."
 - "Make a 25-second trailer of my game, vertical, no voice."
 - "A one-minute night race with everything that happens in one, in Blender."
+- "Here is a clip from my phone. Let the folders fly off the laptop onto the wall, and show how it was made."
 - "I need a thumbnail for this video."
 
 A prompt that describes the video is enough: it says its plan in a few lines and works to the end alone. For a film
@@ -146,6 +147,7 @@ numbers instead of adjectives.
 | music | `score.mjs` writes an original score from a page of JSON in seconds; with blood-sound installed, modelled instruments play it; or your track is cut to the bar and the frame; or ACE-Step makes a recorded-sounding one. Small synthesised sounds sit on the actions |
 | reels | two finished cinematic films to change with a prompt, a desert after sunset and a street in the rain; deserts, seas and towns at five hours of the day, a car, a worm, a shark, sand, spray and rain, and sound from the same numbers as the picture |
 | 3D | with Blender 5 on the computer: shots modelled, moved and lit in code; a flat draft of the whole cut within minutes, smoke, sparks, cloth and figures with a skeleton, and a check for missing and odd frames |
+| vfx | your own clip, tracked: screens cleaned and replaced, 3D things that fly through the room, water that pours out of a picture and floods it, each lit by the others; and a second video that shows how it was done |
 | finish | one pass on the graphics chip: grade, halation, grain, light, and transitions through the camera, all functions of time |
 | voiceover | lines on the timeline in a local voice (Kokoro or Chatterbox, `say` for drafts), mixed at −16 LUFS over ducked music |
 | checks | every frame is drawn and read by a program before anyone looks at a picture |
@@ -180,8 +182,8 @@ does them: small items floating in a dark void, purple gradients, everything fad
 ```
 skills/ogorama/
   SKILL.md       the film workflow, the rules, and where each part lives
-  reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup
-  templates/     the shared engine and starters: reel, street, photoreal, blender, blank, mobile, desktop, story, letters, overlay, cover
+  reference/     brief, types, look, motion, effects, letters, pictures, music, voiceover, phone, desktop, capture, checking, unique, rights, setup, vfx
+  templates/     the shared engine and starters: reel, street, photoreal, vfx, blender, blank, mobile, desktop, story, letters, overlay, cover
   scripts/       new_film, check, blender, render, score, band, image, beats, music_edit, sfx, voiceover, assets, symbols, unique, build_single, doctor
 .claude-plugin/  plugin.json and marketplace.json, so this repository is also the plugin
 tests/           end-to-end tests of every script and template

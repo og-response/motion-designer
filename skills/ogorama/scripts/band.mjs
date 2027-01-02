@@ -92,9 +92,16 @@ export function cueSheet(s) {
 const LISTS = { instrument: ["instruments"], kit: ["drums", "--list"], noise: ["sfx", "--list"] };
 const ask = (program, kind) => execFileSync(program, LISTS[kind], { encoding: "utf8", maxBuffer: 1 << 24 });
 
+// How many letters have to change to make one word of the other.
+const typos = (a, b) => { let row = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) row = row.reduce((now, up, j) => [...now, j ? Math.min(up + 1, now[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])) : i], []); return row[b.length]; };
+
 /** The names of a score that the player does not know, each with its key and the nearest it does know. */
 export function strangers(s, cues, names) {
-  const near = (kind, id) => { const words = id.split("_"), hit = names[kind].filter((n) => n.split("_").some((w) => words.includes(w))).slice(0, 6); return hit.length ? `; near it: ${hit.join(", ")}` : ""; };
+  const near = (kind, id) => {
+    const words = id.split("_"), far = (n) => Math.min(typos(id, n), ...words.filter((w) => w.length > 3).flatMap((w) => n.split("_").map((o) => typos(w, o) + 0.5)));
+    const same = names[kind].filter((n) => n.split("_").some((w) => words.includes(w))), hit = (same.length ? same : names[kind].filter((n) => far(n) <= 2.5)).sort((a, b) => far(a) - far(b)).slice(0, 6);
+    return hit.length ? `; near it: ${hit.join(", ")}` : "";
+  };
   const out = new Set(), test = (kind, id, key) => { if (!names[kind].includes(id)) out.add(`${key}: there is no ${kind} "${id}"${near(kind, id)}`); };
   for (const c of cues) c.kind === "notes" ? test("instrument", c.id, `"players", "${c.bus}"`) : c.kind === "drum" ? test("kit", c.kit, '"kit"') : test("noise", c.id, '"sfx"');
   return [...out];
@@ -107,7 +114,8 @@ export function play(s, program) {
     writeFileSync(join(dir, "cues.json"), JSON.stringify(sheet));
     try { execFileSync(program, ["render-cues", "cues.json", "raw.wav", "--stems", "stems", "--sr", String(SR), "--raw"], { cwd: dir, env: { ...process.env, BLOOD_SOUND_SILENT: "1" }, stdio: ["ignore", "ignore", "pipe"] }); }
     catch (e) {
-      const names = Object.fromEntries(Object.keys(LISTS).map((k) => [k, [...ask(program, k).matchAll(/^\s*(\w+)\t/gm)].map((m) => m[1])])), wrong = strangers(s, sheet.cues, names);
+      let wrong = [];
+      try { wrong = strangers(s, sheet.cues, Object.fromEntries(Object.keys(LISTS).map((k) => [k, [...ask(program, k).matchAll(/^\s*(\w+)\t/gm)].map((m) => m[1])]))); } catch { /* it cannot list them either: what it said about the score is all there is */ }
       throw new Error(wrong.length ? `${wrong.join("\n")}\nband.mjs list prints them all` : `blood-sound: ${String(e.stderr || e.message).trim()}`);
     }
     let out = [new Float32Array(N), new Float32Array(N)];

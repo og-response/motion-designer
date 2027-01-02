@@ -148,6 +148,7 @@ window.CRAFT = (() => {
   // ---- contrast, measured on the picture: the same frame with and without its text
   const inked = (c) => Object.assign(document.createElement("style"), { textContent: `#stage *{color:${c}!important;-webkit-text-fill-color:${c}!important;text-shadow:none!important;transition:none!important}#stage :is(text,tspan){fill:${c}!important;stroke:none!important}` });
   const hide = inked("transparent"), white = inked("#fff"), black = inked("#000");
+  const tinted = (filter) => Object.assign(document.createElement("style"), { textContent: `${hide.textContent}#stage img[data-from=draft]{filter:${filter}!important}` });
   const luma = (r, g, b) => { const f = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
   async function contrast() {
     const todo = runs.filter((r) => !r.ui && !r.clear && !/contrast/.test(r.ok) && r.to - r.from >= 0.4), out = [];
@@ -156,25 +157,29 @@ window.CRAFT = (() => {
       const t = todo[0].when, group = todo.filter((r) => r.when <= t + 0.001 || r.stills.some((x) => Math.abs(x - t) < 0.001));
       group.forEach((r) => todo.splice(todo.indexOf(r), 1));
       const read = async (css) => { if (css) document.head.append(css); try { const c = await STUDIO.frame(t), g = STUDIO.canvas(c.width, c.height).getContext("2d", { willReadFrequently: true }); g.drawImage(c, 0, 0); return g; } finally { if (css) css.remove(); } };
-      const withText = await read(), draft = [...stage.querySelectorAll("img[data-from=draft]")].some((e) => getComputedStyle(e).visibility === "visible");
+      const withText = await read(), sketch = [...stage.querySelectorAll("img[data-from=draft]")].some((e) => getComputedStyle(e).visibility === "visible");
       const boxes = texts().filter((b) => group.some((r) => r.id === b.id));
       // The letters themselves are where white and black text differ, whatever lies behind them.
       const without = await read(hide), light = await read(white), dark = await read(black);
+      // Where a black and a white draft make a difference, the draft is what lies behind the letters; on a card of its own they are judged as ever.
+      const night = sketch && await read(tinted("brightness(0)")), day = sketch && await read(tinted("brightness(0) invert(1)"));
       for (const b of boxes) {
         const x = Math.max(0, Math.floor(b.box[0])), y = Math.max(0, Math.floor(b.box[1])), w = Math.min(W, Math.ceil(b.box[2])) - x, h = Math.min(H, Math.ceil(b.box[3])) - y;
         if (w < 4 || h < 4) continue;
         const [p, q, u, v] = [withText, without, light, dark].map((g) => g.getImageData(x, y, w, h).data), d = [];
-        let top = 0, ink = 0, back = 0, n = 0, lost = 0;
+        let top = 0, ink = 0, back = 0, n = 0, lost = 0, grey = 0;
         for (let i = 0; i < p.length; i += 4) { const e = Math.abs(u[i] - v[i]) + Math.abs(u[i + 1] - v[i + 1]) + Math.abs(u[i + 2] - v[i + 2]); d.push(e); top = Math.max(top, e); }
+        const [s, z] = sketch ? [night, day].map((g) => g.getImageData(x, y, w, h).data) : [];
         const ratioOf = (a, c) => (Math.max(a, c) + 0.05) / (Math.min(a, c) + 0.05);
         if (top > 60) d.forEach((e, i) => {
           if (e < 0.7 * top) return;
           const a = luma(p[i * 4], p[i * 4 + 1], p[i * 4 + 2]), c = luma(q[i * 4], q[i * 4 + 1], q[i * 4 + 2]);
           ink += a; back += c; n++;
+          if (s && Math.abs(s[i * 4] - z[i * 4]) + Math.abs(s[i * 4 + 1] - z[i * 4 + 1]) + Math.abs(s[i * 4 + 2] - z[i * 4 + 2]) > 30) grey++;
           if (ratioOf(a, c) < 1.35 && Math.abs(p[i * 4] - q[i * 4]) + Math.abs(p[i * 4 + 1] - q[i * 4 + 1]) + Math.abs(p[i * 4 + 2] - q[i * 4 + 2]) < 60) lost++;
         });
         const shadow = [b.el, ...b.el.querySelectorAll("*")].some((e) => getComputedStyle(e).textShadow !== "none");
-        out.push({ text: b.text, t, ratio: n ? ratioOf(ink / n, back / n) : 1, lost: n && !shadow ? lost / n : 0, need: b.size >= SHORT * 0.035 ? 3 : 4.5, draft });
+        out.push({ text: b.text, t, ratio: n ? ratioOf(ink / n, back / n) : 1, lost: n && !shadow ? lost / n : 0, need: b.size >= SHORT * 0.035 ? 3 : 4.5, draft: grey > 0.05 * n });
       }
     }
     return out;

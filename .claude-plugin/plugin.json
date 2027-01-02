@@ -1,8 +1,8 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "ogorama",
-  "version": "3.1.1",
-  "description": "Describe a video in one line and get the finished MP4: cinematic 3D reels with cars, giant creatures, seas and storms made by code in Blender, launch films, trailers, titles, explainers and covers, with an original score and every frame checked by a program, out of nothing but Chrome, Node and Python.",
+  "version": "3.2.1",
+  "description": "Describe a video in one line and get the finished MP4: cinematic 3D reels with cars, giant creatures, seas and storms made by code in Blender, launch films, trailers, VFX in real footage, titles, explainers and covers, with an original score and every frame checked by a program, out of nothing but Chrome, Node and Python.",
   "author": {
     "name": "og-response",
     "email": "301901286+og-response@users.noreply.github.com"

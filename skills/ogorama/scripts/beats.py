@@ -69,7 +69,7 @@ def tempo(env, lo=70, hi=180):
     return bpm, placed(sm, bpm, 128)[1] / fps
 
 
-def fit(env, bpm, beat0):
+def fit(env, bpm, beat0, known=False):
     fps = SR / HOP
     period, near = 60 / bpm, round(0.04 * fps)
     hits = []
@@ -88,6 +88,10 @@ def fit(env, bpm, beat0):
         mi, mt = sum(i for i, _ in pts) / len(pts), sum(t for _, t in pts) / len(pts)
         slope = sum((i - mi) * (t - mt) for i, t in pts) / sum((i - mi) ** 2 for i, _ in pts)
         return slope, mt - slope * mi
+
+    if known:                                 # the tempo stands: only where the beats begin is open
+        late = sorted(t - i * period for i, t in points)
+        return bpm, late[len(late) // 2] % period
 
     slope, start = line(points)
     slope, start = line([(i, t) for i, t in points if abs(t - start - slope * i) < 0.012])
@@ -176,6 +180,8 @@ def bar_table(x, bpm, beat0, beats_per_bar):
     runner_up = max(v for k, v in enumerate(score) if k != down)
     margin = score[down] / runner_up - 1 if runner_up else 1.0
     first = (beat0 + down * beat) % bar_len
+    if bar_len - first < 0.01:                # a hair before the track begins: that is its first bar, not the end of one
+        first = 0.0
     bars, t = [], first
     while t + bar_len <= len(x) / SR + 1e-6:
         bars.append({"bar": len(bars) + 1, "start": round(t, 3), "rms": round(rms(x, t, t + bar_len), 4)})
@@ -200,10 +206,10 @@ def main():
     a = ap.parse_args()
     x = samples(a.track, SR)
     env = onset_envelope(x)
-    if a.bpm is not None and a.bpm <= 0:
+    if a.bpm is not None and not (math.isfinite(a.bpm) and a.bpm > 0):
         ap.error("--bpm takes a tempo above 0")
     if a.bpm:
-        bpm, beat0 = a.bpm, placed(smooth(env), a.bpm, 256)[1] * HOP / SR
+        bpm, beat0 = fit(env, a.bpm, placed(smooth(env), a.bpm, 128)[1] * HOP / SR, known=True)
     else:
         bpm, beat0 = fit(env, *fit(env, *tempo(env)))
     bar1, bars, margin = bar_table(x, bpm, beat0, a.beats_per_bar)

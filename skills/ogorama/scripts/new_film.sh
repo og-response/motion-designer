@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|photoreal|overlay|cover]" >&2; exit 2; fi
+if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank|letters|blender|reel|street|photoreal|vfx|overlay|cover]" >&2; exit 2; fi
 dir="$1"
 kind="${2:-mobile}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 shown="$(cygpath -m "$here" 2>/dev/null || echo "$here")"            # a path that every shell on Windows understands
 case "$kind" in
-  mobile | desktop | story | blank | letters | blender | reel | street | photoreal | overlay | cover) ;;
-  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, overlay or cover, not $kind" >&2; exit 2 ;;
+  mobile | desktop | story | blank | letters | blender | reel | street | photoreal | vfx | overlay | cover) ;;
+  *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, vfx, overlay or cover, not $kind" >&2; exit 2 ;;
 esac
 if [ -d "$dir/src" ] && [ -n "$(ls -A "$dir/src")" ]; then
   echo "$dir/src is not empty; not overwriting it" >&2
@@ -18,6 +18,13 @@ if [ "$kind" = photoreal ]; then                                    # a kit of i
   cp -R "$here/../templates/photoreal/." "$dir/"
   printf 'assets/\ncache/\nframes/\nclay2/\nout/\ncloud.ipynb\n' > "$dir/.gitignore"
   echo "photoreal film started in $dir. Next: python $dir/assets.py list, then bash $dir/film.sh car"
+  exit 0
+fi
+if [ "$kind" = vfx ]; then                                          # new things in real footage: no page either
+  mkdir -p "$dir"
+  cp -R "$here/../templates/vfx/." "$dir/"
+  printf 'plate/\ncache/\nthings/\nbase/\nbare/\nwet/\nclay/\nframes/\nsplit/\nfilm/\nout/\n*.[mM][oO][vV]\n*.[mM][pP]4\n*.[mM]4[vV]\n*.[mM][kK][vV]\n*.[wW][eE][bB][mM]\n*.[aA][vV][iI]\n' > "$dir/.gitignore"
+  echo "vfx shot started in $dir. Next: bash $dir/film.sh take <video>, or film.sh sample to try it without one"
   exit 0
 fi
 mkdir -p "$dir/src" "$dir/audio" "$dir/out" "$dir/dist"
