@@ -1,6 +1,6 @@
 # New things in real footage
 
-The user has a clip, and something happens in it that did not: folders fly off a laptop onto the wall, the picture on the wall is another one, its water comes over the edge and floods the room. The kit tracks the camera, cleans what was there, brings the new things in and lights everything with everything. What it does well: **flat things** (screens, walls, pictures, tables, signs), things that **fly** between them, and **water** out of a picture. What it does not: people and animals that change, a thing that walks behind a moving crowd; for these say so, and name a video generator with its price.
+The user has a clip, and something happens in it that did not: folders fly off a laptop onto the wall, the picture on the wall is another one, its water comes over the edge and floods the room. The kit tracks the camera, cleans what was there, brings the new things in and lights everything with everything. What it does well: **flat things** (screens, walls, pictures, tables, signs), things that **fly** between them, and **water** out of a picture. A camera that walks through a place, a creature on the ground, things that break: [giant](giant.md). What neither does: people and animals that change, a thing that walks behind a moving crowd; for these say so, and name a video generator with its price.
 
 Needs Blender 5 (for flying things and water), ffmpeg, Python with numpy, opencv, scipy and pillow.
 

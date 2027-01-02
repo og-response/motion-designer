@@ -843,6 +843,95 @@ C.light = lambda f, p: None; C.LAST_LIGHT = None; C.frame(62); print(json.dumps(
         self.assertFalse((folder / "cache/room.wav").exists(), "the sound of the clip before this one")
 
 
+# A take with a known camera, drawn without Blender: a patterned ground, a far wall, a hand that walks sideways.
+GIANT_TAKE = """import json, os, sys; sys.path.insert(0, "src")
+import cv2, numpy as np, shot as S
+R = np.random.default_rng(2); n = 1024; tex = sum(cv2.resize(R.random((k, k), np.float32), (n, n), interpolation=cv2.INTER_CUBIC) * g for k, g in ((16, .3), (64, .3), (200, .25), (512, .2))); tex = np.clip(tex * 255, 0, 255)
+lens = S.LENS * 1.03; mid = np.array([S.W, S.H]) / 2; view = []; os.makedirs("plate", exist_ok=True); os.makedirs("cache", exist_ok=True); v, u = np.mgrid[:S.H, :S.W] + .5; ray = np.stack([(u - mid[0]) / lens, (v - mid[1]) / lens, u * 0 + 1], -1)
+for f in range(S.LAST):
+    t = f / S.LAST; a, b, c = .08 * t + .004 * np.sin(f * .7), -.16 + .004 * np.sin(f * .9), .006 * np.sin(f * .5); C = np.array([-3 + 6 * t, .6 * t, S.HEIGHT + .05 * np.sin(f * .4)])
+    Z = np.array([np.sin(a) * np.cos(b), np.cos(a) * np.cos(b), np.sin(b)]); X = np.cross(Z, [0, 0, 1]); X /= np.linalg.norm(X); Y = np.cross(Z, X); X, Y = X * np.cos(c) + Y * np.sin(c), Y * np.cos(c) - X * np.sin(c); M = np.stack([X, Y, Z]); d = ray @ M
+    far = (58 - C[1]) / np.maximum(d[..., 1], 1e-6); g = np.where(d[..., 2] < 0, -C[2] / np.minimum(d[..., 2], -1e-6), 1e9); wall = far < g; s = np.where(wall, far, g); p = C + d * s[..., None]
+    x = np.where(wall, p[..., 0] * 22, p[..., 0] * 40) % n; y = np.where(wall, p[..., 2] * 22, p[..., 1] * 40) % n; im = cv2.remap(tex, np.float32(x), np.float32(y), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP); cv2.imwrite(f"plate/{f + 1:04d}.png", cv2.cvtColor(np.uint8(np.clip(im * .7 + 50 + R.normal(0, 1.5, im.shape), 0, 255)), cv2.COLOR_GRAY2BGR))
+    V = np.eye(4); flip = np.diag([1, -1, -1.]); V[:3, :3] = flip @ M; V[:3, 3] = -flip @ M @ C; view.append(V.tolist())
+json.dump(dict(lens=lens, view=view), open("cache/truth.json", "w"))"""
+
+
+class GiantKit(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = new_film("giant", "giant")
+
+    def code(self, text, **more):
+        p = subprocess.run([sys.executable, "-B", "-c", text], cwd=self.folder, capture_output=True, text=True, env={**os.environ, "PYTHONPATH": "src", "PYTHONUTF8": "1", **more})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def small(self):
+        shot = self.folder / "src/shot.py"
+        if "W, H = 540, 960" not in shot.read_text("utf-8"):
+            shot.write_text(shot.read_text("utf-8") + "\nW, H = 540, 960; LAST = 60; LENS = 700.; GROUND = dict(at=30, area=[(30, 560), (510, 560), (530, 940), (10, 940)]); BURST = (270, 640); WHITE = (30, 270, 850)\n", "utf-8")
+
+    def test_the_kit_is_whole_and_every_file_parses(self):
+        files = sorted(self.folder.rglob("*.py"))
+        self.assertGreater(len(files), 15)
+        for file in files:
+            compile(file.read_text("utf-8"), str(file), "exec")
+        run("bash", "-n", self.folder / "film.sh")
+        subprocess.run(["git", "init", "-q", str(self.folder)], check=True)
+        clips = ["clip.mov", "IMG_1.MOV", "take.mp4", "plate/0001.png", "cg/0001.exr", "layers/ice/0001.exr"]
+        found = subprocess.run(["git", "check-ignore", *clips], cwd=self.folder, capture_output=True, text=True).stdout.split()
+        self.assertEqual(found, clips, "the user's clip must never be committed by accident")
+
+    def test_the_guide_names_only_commands_and_files_the_kit_has(self):
+        guide = (SKILL / "reference/giant.md").read_text("utf-8")
+        kit = (self.folder / "film.sh").read_text("utf-8")
+        for command in set(re.findall(r"(?<!new_)film\.sh ([a-z]+)", guide)):
+            self.assertRegex(kit, rf"(?m)^  {command}\)", command)
+        for file in set(re.findall(r"`(\w+\.py)`", guide)):
+            self.assertTrue((self.folder / "src" / file).exists(), file)
+
+    @unittest.skipUnless(HAVE_VFX, "needs ffmpeg, numpy, opencv, scipy and pillow")
+    def test_the_camera_is_found_from_the_picture_alone(self):
+        self.small()
+        self.code(GIANT_TAKE)
+        self.code("import solve; solve.main()")
+        found = json.loads(self.code("import json, solve; print(json.dumps(solve.check()))").splitlines()[-1])
+        self.assertLess(found["off"], 2, found)
+        self.assertLess(found["slide"], 1.5, found)
+        self.assertLess(found["shake"], .6, found)
+
+    @unittest.skipUnless(HAVE_VFX, "needs ffmpeg, numpy, opencv, scipy and pillow")
+    def test_the_ice_breaks_as_solid_bodies_do(self):
+        self.small()
+        said = self.code("import runpy, shot; shot.LAST = 156; runpy.run_module('rig', run_name='__main__')")
+        for fault in ("JUMPS", "SHORT"):
+            self.assertNotIn(fault, said)
+        self.code("import runpy; runpy.run_module('rig', run_name='__main__')")
+        self.code("import ice; ice.main()")
+        told = json.loads(self.code("""import json, numpy as np, ice, shot as S
+d, i = np.load("cache/fall.npz"), np.load("cache/ice.npz"); x, first = d["x"].astype(float), S.BLOWS[0][0]; v = np.linalg.norm(np.diff(x, axis=0), axis=2) * S.FPS
+a, b, ra, rb = ice.limbs(); limb = max(np.linalg.norm(np.diff(k, axis=0), axis=2).max() * S.FPS for k in (a, b))
+area = sum(abs(np.sum(r[:, 0] * np.roll(r[:, 1], -1) - r[:, 1] * np.roll(r[:, 0], -1))) / 2 * np.ptp(z) for r, z in zip(np.split(i["ring"], i["start"][1:-1]), i["deep"])); hole = (i["away"] < 0).sum() * ice.CELL ** 2 * ice.T
+print(json.dumps(dict(still=float(np.abs(x[:first - 1] - d["com"]).max()), fast=float(v.max() / limb), whole=float(area / hole), up=float(x[-1, :, 2].max()), fine=bool(np.isfinite(x).all()))))""").splitlines()[-1])
+        self.assertTrue(told["fine"])
+        self.assertLess(told["still"], 1e-3, "nothing moves before the first blow")
+        self.assertLess(told["fast"], 1.1, "ice cannot be faster than what threw it")
+        self.assertAlmostEqual(told["whole"], 1, delta=.03, msg="the pieces fill the hole, no more and no less")
+        self.assertGreater(told["up"], .3, "and it is thrown up")
+
+    @unittest.skipUnless(HAVE_VFX and find_blender(), "needs Blender and what the vfx kit needs")
+    def test_from_a_take_to_a_finished_frame(self):
+        self.small()
+        self.code(GIANT_TAKE)
+        for step in (["solve"], ["move"], ["look", "10,56"]):
+            run("bash", self.folder / "film.sh", *step)
+        before, after = json.loads(self.code("""import comp, cv2, json, numpy as np; comp.S.SHAKE = 0
+print(json.dumps([float(np.abs(comp.frame(f).astype(float) - cv2.imread(f"plate/{f:04d}.png")).mean()) for f in (10, 56)]))"""))
+        self.assertLess(before, 1.5, "before the first blow the clip is as it was")
+        self.assertGreater(after, 4, "then the ice is open")
+
+
 @unittest.skipUnless(HAVE_BROWSER and find_blender(), "needs Blender, Node 22+ and Chrome")
 class BlenderFilm(unittest.TestCase):
     @classmethod
