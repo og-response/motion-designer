@@ -10,5 +10,5 @@ def setup(scene, samples):
         p.get_devices(); mine = [d for d in p.devices if d.type == kind]
         if mine:
             for d in p.devices: d.use = d.type == kind
-            c.device = "GPU"; return kind
+            c.device = "GPU"; c.denoising_use_gpu = True; return kind
     c.device = "CPU"; return "CPU"

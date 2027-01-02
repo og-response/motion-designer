@@ -8,13 +8,14 @@ LO,HI=(LEFT-.42,FLOOR-.04,-D-.04),(RIGHT+.06,SILL+.14,-D+.52)            # the b
 arg=sys.argv[sys.argv.index('--')+1:]; a,b,st=[int(x) for x in arg[:3]]; CLAY='clay' in arg; a=max(a,W0); b=min(b,shot.END); TO='clay' if CLAY else 'wet'; os.makedirs(TO,exist_ok=True); bpy.ops.wm.read_factory_settings(use_empty=True); S=bpy.context.scene; S.render.fps=FPS; chip.setup(S,32 if CLAY else 96); c=S.cycles
 c.max_bounces=10; c.transmission_bounces=8; c.caustics_refractive=c.caustics_reflective=True; c.sample_clamp_indirect=4; S.render.use_persistent_data=False
 S.render.resolution_x,S.render.resolution_y=W,H; S.render.resolution_percentage=100; S.view_settings.view_transform="Standard"; S.render.image_settings.file_format="OPEN_EXR"; S.render.image_settings.color_depth="16"; S.render.use_motion_blur=True; S.render.motion_blur_shutter=.5
-S.render.use_border=True; S.render.border_min_x,S.render.border_max_x,S.render.border_min_y,S.render.border_max_y=0,1,0,1 if CLAY else 1-max(E['sill']-180,0)/H
+S.render.use_border=True; S.render.border_min_x,S.render.border_max_x,S.render.border_min_y,S.render.border_max_y=0,1,0,1 if CLAY else 1-max(E['sill']-40,0)/H
 cam=bpy.data.cameras.new("c"); co=bpy.data.objects.new("c",cam); S.collection.objects.link(co); S.camera=co; cam.sensor_fit="VERTICAL"; cam.sensor_height=24; cam.lens=F/H*24; cam.clip_start=.01
 w=bpy.data.worlds.new("w"); S.world=w; w.use_nodes=True; w.node_tree.nodes["Background"].inputs[0].default_value=(.030,.022,.018,1)
 img=bpy.data.images.load(os.path.abspath("base/%04d.exr"%W0)); img.source="SEQUENCE"; img.colorspace_settings.name="Linear Rec.709"
 def room(n,wet):
     M=bpy.data.materials.new(n); M.use_nodes=True; t=M.node_tree; t.nodes.clear(); o=t.nodes.new("ShaderNodeOutputMaterial"); e=t.nodes.new("ShaderNodeEmission"); i=t.nodes.new("ShaderNodeTexImage"); i.image=img; i.extension="EXTEND"; i.image_user.use_auto_refresh=True; i.image_user.frame_duration=9999; i.image_user.frame_start=1; i.image_user.frame_offset=W0-1
-    u=t.nodes.new("ShaderNodeTexCoord"); t.links.new(u.outputs["Window"],i.inputs[0]); t.links.new(i.outputs[0],e.inputs[0]); l=t.nodes.new('ShaderNodeLightPath'); g=t.nodes.new('ShaderNodeMapRange'); g.inputs[3].default_value=1.; g.inputs[4].default_value=1.5; t.links.new(l.outputs['Is Glossy Ray'],g.inputs[0]); t.links.new(g.outputs[0],e.inputs[1]); t.links.new(e.outputs[0],o.inputs[0]); return M
+    u=t.nodes.new("ShaderNodeTexCoord"); t.links.new(u.outputs["Window"],i.inputs[0]); t.links.new(i.outputs[0],e.inputs[0]); l=t.nodes.new('ShaderNodeLightPath'); g=t.nodes.new('ShaderNodeMapRange'); g.inputs[3].default_value=1.; g.inputs[4].default_value=1.5; t.links.new(l.outputs['Is Glossy Ray'],g.inputs[0]); t.links.new(g.outputs[0],e.inputs[1]); t.links.new(e.outputs[0],o.inputs[0]); M.cycles.emission_sampling='NONE'; return M
+# the room shines because it is a photograph, not because it is a lamp: aiming rays at it costs a third of the time and changes nothing
 def quad(n,v,m): me=bpy.data.meshes.new(n); me.from_pydata(v,[],[(0,1,2,3)]); me.materials.append(m); ob=bpy.data.objects.new(n,me); S.collection.objects.link(ob)
 quad("w",[(-9,FLOOR-.05,-D-.001),(9,FLOOR-.05,-D-.001),(9,5.,-D-.001),(-9,5.,-D-.001)],room("wall",0)); quad("g",[(-9,FLOOR-.001,-D-.01),(9,FLOOR-.001,-D-.01),(9,FLOOR-.001,-.1),(-9,FLOOR-.001,-.1)],room("floor",1))
 # two waters: what falls (clear at the lip, torn and white with air further down) and what has gathered
@@ -98,7 +99,7 @@ def falls(f):
 def water(f):
     a=falls(f); b=spray(f)
     if b: a=(np.concatenate([a[0],b[0]]),np.concatenate([a[1],b[1]+len(a[0])]))+tuple(np.concatenate([x,y]) for x,y in zip(a[2:],b[2:]))
-    return mesh("falls",FALL,*a),(mesh("pool",POOL,*pool(f)) if pool(f) else bpy.data.meshes.new("none"))
+    return mesh("falls",FALL,*a),(mesh("pool",POOL,*c_) if (c_:=pool(f)) else bpy.data.meshes.new("none"))
 ob=bpy.data.objects.new("water",bpy.data.meshes.new("e")); op_=bpy.data.objects.new("pool",bpy.data.meshes.new("e")); S.collection.objects.link(ob); S.collection.objects.link(op_)
 def area(loc,to,sx,sy,col,e):
     from mathutils import Vector

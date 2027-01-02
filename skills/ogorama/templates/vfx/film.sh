@@ -8,7 +8,7 @@ need() { command -v ffmpeg > /dev/null || { echo "this step needs ffmpeg" >&2; e
 blend() { [ -n "$B" ] || { echo "no Blender found: set BLENDER to its path" >&2; exit 1; }; "$B" -b --factory-startup "$@" > cache/last.log 2>&1 || { tail -20 cache/last.log >&2; exit 1; }; if grep -qE "^(Traceback|Error: Python)" cache/last.log; then tail -20 cache/last.log >&2; exit 1; fi; grep -E "^DONE" cache/last.log || true; }
 get() { "$PY" -c "import shot as S; print($1)" | tr -d '\r'; }
 many() { # many <script> <first> <last>: a few processes side by side
-  local n=6 a="$2" b="$3" pids=() i; for ((i = 0; i < n; i++)); do "$PY" "$1" $((a + (b - a + 1) * i / n)) $((a + (b - a + 1) * (i + 1) / n - ${4:-1})) > "cache/part$i.log" 2>&1 & pids+=($!); done
+  local n="${JOBS:-$(( $(nproc 2>/dev/null || sysctl -n hw.ncpu) / 2 ))}" a="$2" b="$3" pids=() i; n=$((n < 1 ? 1 : n > b - a + 1 ? b - a + 1 : n)); for ((i = 0; i < n; i++)); do THREADS=2 "$PY" "$1" $((a + (b - a + 1) * i / n)) $((a + (b - a + 1) * (i + 1) / n - ${4:-1})) > "cache/part$i.log" 2>&1 & pids+=($!); done
   for i in "${!pids[@]}"; do wait "${pids[$i]}" || { tail -5 "cache/part$i.log" >&2; exit 1; }; done; }
 pack() { # pack <folder> <sound> <out>: sound to -15 LUFS, colours marked as what they are
   local m; m="$(ffmpeg -hide_banner -i "$2" -af loudnorm=I=-15:TP=-1.5:LRA=11:print_format=json -f null - 2>&1 | "$PY" -c "import json,sys; s=sys.stdin.read(); d=json.loads(s[s.rindex('{'):s.rindex('}')+1]); print('measured_I={input_i}:measured_TP={input_tp}:measured_LRA={input_lra}:measured_thresh={input_thresh}:offset={target_offset}'.format(**d))" | tr -d '\r')"
