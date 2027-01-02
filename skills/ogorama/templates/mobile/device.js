@@ -2,7 +2,8 @@ const PHONE = { W: 402, H: 874, R: 55, bezel: 5, frame: 3 };
 const FULL = { x: 0, y: 0, w: PHONE.W, h: PHONE.H, r: PHONE.R };
 const BUTTONS = [[-1, 142, 28], [-1, 212, 50], [-1, 276, 50], [1, 238, 98]];
 
-function deviceMarkup(appHtml) {
+// clock: the time in the status bar; $.devClock.textContent changes it while the film runs.
+function deviceMarkup(appHtml, clock = "9:41") {
   const bar = (w, h) => `<div style="width:${w}px;height:${h}px;border-radius:1px;background:var(--sb)"></div>`;
   return `
     <div class="cam" data-k="device">
@@ -13,7 +14,7 @@ function deviceMarkup(appHtml) {
       <div class="screen" data-k="screen" data-ui>
         ${appHtml}
         <div class="screen" data-k="overlay" style="--sb:var(--ink)">
-          <div class="abs t" style="left:52px;top:15px;width:60px;text-align:center;font-size:17px;font-weight:600;color:var(--sb)">9:41</div>
+          <div class="abs t" data-k="devClock" style="left:52px;top:15px;width:60px;text-align:center;font-size:17px;font-weight:600;line-height:1.3;letter-spacing:0;color:var(--sb)">${clock}</div>
           <div class="abs row" style="right:28px;top:22px;gap:3px;align-items:flex-end">${bar(3, 5)}${bar(3, 7)}${bar(3, 9)}${bar(3, 11)}
             <div style="width:25px;height:12px;margin-left:6px;border-radius:4px;border:1.5px solid var(--sb);padding:1.5px"><div style="width:100%;height:100%;border-radius:2px;background:var(--sb)"></div></div></div>
           <div class="abs" style="left:138.5px;top:11px;width:125px;height:37px;border-radius:999px;background:#050605"></div>

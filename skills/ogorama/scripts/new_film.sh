@@ -4,6 +4,7 @@ if [ $# -lt 1 ]; then echo "usage: new_film.sh <dir> [mobile|desktop|story|blank
 dir="$1"
 kind="${2:-mobile}"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+shown="$(cygpath -m "$here" 2>/dev/null || echo "$here")"            # a path that every shell on Windows understands
 case "$kind" in
   mobile | desktop | story | blank | letters | blender | reel | street | photoreal | vfx | giant | overlay | cover) ;;
   *) echo "kind must be mobile, desktop, story, blank, letters, blender, reel, street, photoreal, vfx, giant, overlay or cover, not $kind" >&2; exit 2 ;;
@@ -36,12 +37,15 @@ if [ "$kind" = giant ]; then                                        # a creature
 fi
 mkdir -p "$dir/src" "$dir/audio" "$dir/out" "$dir/dist"
 cp -R "$here/../templates/shared/." "$dir/src/"
-case "$kind" in reel | street) threed=1 ;; *) threed= ;; esac      # finished scenes on top of the 3D kit
-if [ -n "$threed" ]; then cp -R "$here/../templates/blender/." "$dir/src/"; fi
+case "$kind" in blender | reel | street) threed=1 ;; *) threed= ;; esac
+if [ -n "$threed" ]; then                                          # the 3D kit, with the phone at hand; finished scenes go on top
+  cp -R "$here/../templates/blender/." "$dir/src/"
+  cp "$here/../templates/mobile/device.js" "$dir/src/"
+fi
 cp -R "$here/../templates/$kind/." "$dir/src/"
 printf 'out/\naudio/source/\n' > "$dir/.gitignore"
-echo "$kind film started in $dir/src. Open $dir/src/index.html in Chrome, or run: node $here/check.mjs $dir/src/index.html"
-if [ "$kind" = blender ] || [ -n "$threed" ]; then
+echo "$kind film started in $dir/src. Open $dir/src/index.html in Chrome, or run: node $shown/check.mjs $dir/src/index.html"
+if [ -n "$threed" ]; then
   printf 'frames/\ndraft/\ncache/\n' >> "$dir/.gitignore"
-  echo "its shots are $dir/src/blender/shots.py; see them move: node $here/blender.mjs draft $dir"
+  echo "its shots are $dir/src/blender/shots.py; see them move: node $shown/blender.mjs draft $dir"
 fi

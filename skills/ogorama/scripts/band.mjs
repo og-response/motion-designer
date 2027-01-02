@@ -89,13 +89,35 @@ export function cueSheet(s) {
   return { length, pre, level, sheet: { version: 1, title: "score", fps, sample_rate: SR, bpm: s.bpm, duration_s: pre + length + TAIL, tail_s: 0, normalize: false, seed: 7, cues } };
 }
 
+const LISTS = { instrument: ["instruments"], kit: ["drums", "--list"], noise: ["sfx", "--list"] };
+const ask = (program, kind) => execFileSync(program, LISTS[kind], { encoding: "utf8", maxBuffer: 1 << 24 });
+
+// How many letters have to change to make one word of the other.
+const typos = (a, b) => { let row = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) row = row.reduce((now, up, j) => [...now, j ? Math.min(up + 1, now[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])) : i], []); return row[b.length]; };
+
+/** The names of a score that the player does not know, each with its key and the nearest it does know. */
+export function strangers(s, cues, names) {
+  const near = (kind, id) => {
+    const words = id.split("_"), far = (n) => Math.min(typos(id, n), ...words.filter((w) => w.length > 3).flatMap((w) => n.split("_").map((o) => typos(w, o) + 0.5)));
+    const same = names[kind].filter((n) => n.split("_").some((w) => words.includes(w))), hit = (same.length ? same : names[kind].filter((n) => far(n) <= 2.5)).sort((a, b) => far(a) - far(b)).slice(0, 6);
+    return hit.length ? `; near it: ${hit.join(", ")}` : "";
+  };
+  const out = new Set(), test = (kind, id, key) => { if (!names[kind].includes(id)) out.add(`${key}: there is no ${kind} "${id}"${near(kind, id)}`); };
+  for (const c of cues) c.kind === "notes" ? test("instrument", c.id, `"players", "${c.bus}"`) : c.kind === "drum" ? test("kit", c.kit, '"kit"') : test("noise", c.id, '"sfx"');
+  return [...out];
+}
+
 /** Plays it: every part at its level, folded into a loop or faded, at the loudness asked for. */
 export function play(s, program) {
   const { length, pre, level, sheet } = cueSheet(s), N = Math.round(length * SR), lead = Math.round(pre * SR), loop = s.loop !== false, dir = mkdtempSync(join(tmpdir(), "ogorama-band-"));
   try {
     writeFileSync(join(dir, "cues.json"), JSON.stringify(sheet));
     try { execFileSync(program, ["render-cues", "cues.json", "raw.wav", "--stems", "stems", "--sr", String(SR), "--raw"], { cwd: dir, env: { ...process.env, BLOOD_SOUND_SILENT: "1" }, stdio: ["ignore", "ignore", "pipe"] }); }
-    catch (e) { throw new Error(`blood-sound: ${String(e.stderr || e.message).trim()}`); }
+    catch (e) {
+      let wrong = [];
+      try { wrong = strangers(s, sheet.cues, Object.fromEntries(Object.keys(LISTS).map((k) => [k, [...ask(program, k).matchAll(/^\s*(\w+)\t/gm)].map((m) => m[1])]))); } catch { /* it cannot list them either: what it said about the score is all there is */ }
+      throw new Error(wrong.length ? `${wrong.join("\n")}\nband.mjs list prints them all` : `blood-sound: ${String(e.stderr || e.message).trim()}`);
+    }
     let out = [new Float32Array(N), new Float32Array(N)];
     for (const f of readdirSync(join(dir, "stems")).sort()) {
       const w = readWav(readFileSync(join(dir, "stems", f))), now = loudness(w), g = now > -69 ? 10 ** ((level[f.replace(/\.wav$/, "")] - now) / 20) : 0;
@@ -111,7 +133,7 @@ async function main() {
   const [from, to, flag] = process.argv.slice(2), program = lab();
   if (!from || (from !== "list" && !to)) { console.error(USAGE); return 2; }
   if (!program) { console.error(`blood-sound is not installed. After the user's yes: bash ${join(dirname(fileURLToPath(import.meta.url)), "install.sh")} blood-sound\nWithout it, score.mjs plays the same file with its own synthesiser.`); return 3; }
-  if (from === "list") { for (const a of [["list"], ["drums", "--list"], ["sfx", "--list"]]) console.log(execFileSync(program, a, { encoding: "utf8", maxBuffer: 1 << 24 })); return 0; }
+  if (from === "list") { for (const kind of Object.keys(LISTS)) console.log(`${kind === "noise" ? "Noises:\n" : ""}${ask(program, kind)}`); return 0; }
   const s = JSON.parse(readFileSync(from, "utf8")), a = play(s, program), dir = mkdtempSync(join(tmpdir(), "ogorama-band-"));
   writeWav(`${to}.wav`, a);
   if (flag === "--cues") writeFileSync(`${to}.cues.json`, JSON.stringify(a.sheet, null, 1));

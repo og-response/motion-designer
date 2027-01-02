@@ -1,16 +1,16 @@
 # Phone and camera
 
-`device.js` in the mobile template draws one iPhone (402 × 874 pt screen, iPhone 16 Pro / 17 Pro) and places it with one camera. Everything inside the screen is laid out in app points, exactly as the app's code lays it out; the camera scales the whole phone onto the stage.
+`device.js` in the mobile template, and in the 3D ones (`blender`, `reel`, `street`), draws one iPhone (402 × 874 pt screen, iPhone 16 Pro / 17 Pro) and places it with one camera. Everything inside the screen is laid out in app points, exactly as the app's code lays it out; the camera scales the whole phone onto the stage.
 
 ## Anatomy
 
 ```js
 const PHONE = { W: 402, H: 874, R: 55, bezel: 5, frame: 3 };
-deviceMarkup(appHtml)   // shadow, side buttons, titanium body, bezel, screen (the app, then the overlay)
+deviceMarkup(appHtml, clock = "9:41")   // shadow, side buttons, titanium body, bezel, screen (the app, then the overlay)
 placeDevice(cam, rect, edge, buttons)
 ```
 
-- **Overlay** (above the app, inside the screen): status bar (9:41, signal, battery), Dynamic Island (125 × 37 pt at y 11), home indicator (134 × 5 pt at y 861). They take `--sb`: set it to white over dark screens (camera, wallpaper, dark sheets): `$.overlay.style.setProperty("--sb", "#fff")`. Hide the home indicator on the Home Screen.
+- **Overlay** (above the app, inside the screen): status bar (the time, signal, battery; when the story changes the hour, `$.devClock.textContent`), Dynamic Island (125 × 37 pt at y 11), home indicator (134 × 5 pt at y 861). They take `--sb`: set it to white over dark screens (camera, wallpaper, dark sheets): `$.overlay.style.setProperty("--sb", "#fff")`. Hide the home indicator on the Home Screen.
 - **`rect`** is the lit part of the screen in app points: `FULL` normally; a small dot or band while the screen opens; the icon's rect while it closes onto an icon. The body, bezel, shadow and buttons follow it.
 - **`edge`** 0 → 1 grows the frame and bezel around the rect; **`buttons`** 0 → 1 the side buttons. Grow them after the screen has opened; shrink them before it closes.
 

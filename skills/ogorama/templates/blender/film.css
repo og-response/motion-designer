@@ -2,7 +2,7 @@
 :root {
   --bg: #0B0A08;
   --ink: #FFF3DC;
-  --sans: "Avenir Next Condensed", "Futura", "Arial Narrow", system-ui, sans-serif;
+  --sans: "Avenir Next Condensed", "Futura", "Bahnschrift", "Arial Narrow", system-ui, sans-serif;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -17,6 +17,8 @@ html, body {
 
 #stage { position: relative; overflow: hidden; background: var(--bg); contain: strict; }
 
+.cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.screen { position: absolute; left: 0; top: 0; width: 402px; height: 874px; }
 .full { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 .abs { position: absolute; }
 .row { display: flex; align-items: center; }

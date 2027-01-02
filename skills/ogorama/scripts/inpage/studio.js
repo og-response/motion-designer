@@ -96,8 +96,9 @@ window.STUDIO = (() => {
       const average = async (list, seen) => {
         acc.reset();
         acc.globalCompositeOperation = "lighter";
-        acc.globalAlpha = 1 / list.length;
-        for (const i of list) { await grab(ts[i], pngs && pngs[i]); acc.drawImage(live, 0, 0); if (seen) seen(i); }
+        // The canvas keeps alpha in 255ths: 1/40 would become 6/255, and forty of them a darker picture. These add up to exactly one.
+        const upTo = (k) => Math.round((k * 255) / list.length);
+        for (const [k, i] of list.entries()) { acc.globalAlpha = (upTo(k + 1) - upTo(k)) / 255; await grab(ts[i], pngs && pngs[i]); acc.drawImage(live, 0, 0); if (seen) seen(i); }
       };
       const last = blur - 1, all = ts.map((_, i) => i), looks = [];
       await average(all, (i) => { if (i === 0 || i === last) looks[i] = small(live); });

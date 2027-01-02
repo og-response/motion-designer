@@ -11,9 +11,10 @@ node $SKILL_DIR/scripts/blender.mjs try film dive 0:47:4 --flat          # movem
 node $SKILL_DIR/scripts/blender.mjs try film dive 0,16,32,47             # its light: at least the first, two middle and the last frame
 node $SKILL_DIR/scripts/blender.mjs render film           # in the background; goes on where it stopped; --again after a shot changed
 node $SKILL_DIR/scripts/blender.mjs check film            # missing, broken and odd frames
+node $SKILL_DIR/scripts/blender.mjs finish film name      # or all that is left in one go: frames, sound, checks, out/name.mp4 and a sheet of it
 ```
 
-`CUT` in `src/scenes.js` is the one place that says which shot plays for how many beats; the length of each shot follows from it. `src/blender/shots.py` holds the shots, `kit.py` the tools (its top and its docstrings are the manual), `people.py` figures with a skeleton. Words, tables and names belong to the page, over the picture: they stay sharp, and changing one costs seconds instead of a night. From there on it is a film like any other: `check.mjs`, `render.mjs video … --final`.
+`CUT` in `src/scenes.js` is the one place that says which shot plays for how many beats; the length of each shot follows from it. `src/blender/shots.py` holds the shots, `kit.py` the tools (its top and its docstrings are the manual), `people.py` figures with a skeleton. Words, tables and names belong to the page, over the picture: they stay sharp, and changing one costs seconds instead of a night. From there on it is a film like any other: `check.mjs`, `render.mjs video … --final --cinema` (`finish` does it so; without `--cinema` a grey sky can change its tint).
 
 ## Order of work
 
@@ -21,7 +22,7 @@ node $SKILL_DIR/scripts/blender.mjs check film            # missing, broken and 
 2. **Cut on beats**, before any modelling: shot, frames, what happens, what comes in at frame 0, what has changed by the last. At 24 frames a second 144 BPM makes a beat exactly 10 frames, 120 BPM 12. Most shots 1–3 s, a minute has 25–40.
 3. **Draft the whole film flat with boxes** and the music under it. Judge it as a film now, while a change costs a minute. Do not light anything until it is exciting in grey.
 4. **Model what the camera comes near to**, only as finely as it is seen. Then materials and light.
-5. **Try, look, repair** shot by shot; then render everything. Say how long it takes, from the seconds `try` prints: the sample's 144 frames took 15 minutes at 4–7 s each; a minute with a city, crowds and smoke, at 7–16 s a frame, took a night. Meanwhile write sound and graphics.
+5. **Try, look, repair** shot by shot; then render everything. `@shot(keep=True)` holds the scene in memory between frames: the same picture, sooner (a calm sea 3.8 s a frame instead of 5.2); leave it out if memory runs short. Say how long it takes, from the seconds `try` prints: the sample's 144 frames took 15 minutes at 4–7 s each; a minute with a city, crowds and smoke, at 7–16 s a frame, took a night. Meanwhile write sound and graphics.
 6. **Look at the finished frames in order**, a sheet per shot, every third frame. Render again only the frames that are wrong.
 
 ## What makes it move
@@ -36,6 +37,20 @@ node $SKILL_DIR/scripts/blender.mjs check film            # missing, broken and 
 ## What makes it look filmed
 
 Light from behind and from the side, one warm and one cold source, dark on the camera's side. A floor that reflects. Lamps out of focus far behind. `fstop` 1.6–4 near, 5.6–8 wide. Bevelled edges, uneven roughness (`bump`). Motion blur is always on. One world for all shots: one `world()` that each of them calls.
+
+## A phone over a shot
+
+The film has the phone of the mobile template in `src/device.js` already ([phone](phone.md) explains it), so an app can lie over the world it changes:
+
+```js
+stage.innerHTML = `${cutLayer()}${deviceMarkup(app, "12:04")}`;      // in build(): app is the screen in HTML, 402 × 874 points; the second is its clock
+placeDevice({ s: 1.58, x: 222, y: 498 }, FULL, 1, 1);               // in apply(t), beside show($.device, …): scale and place on a 1080 × 1920 stage
+```
+
+- The phone covers what stands behind it. Let the world change where it can still be seen: the phone low or to one side, or gone before the big moment.
+- App text a viewer must read is at least 28 px on a 1080 stage: 18 points at `s` 1.58. Three things on the screen, not the whole app.
+- What the finger does and what the world does share one clock: the same start, length and ease in `scenes.js` and `shots.py`.
+- At 24 frames a second a phone that flies in shows its words several times over: render with `--final --blur 40`.
 
 ## Traps
 
