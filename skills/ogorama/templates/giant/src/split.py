@@ -9,8 +9,8 @@ from solve import Camera
 
 cv2.setNumThreads(int(os.environ.get("THREADS", 0)) or -1); w, h, fps = S.W, S.H, S.FPS; U = min(w, h) / 1080; clip = lambda x: np.clip(x, 0, 1); ease = lambda x: clip(x) ** 2 * (3 - 2 * clip(x)); tone = lambda a: np.uint8(clip(a) ** (1 / 2.2) * 255); cam = Camera()
 font = functools.cache(lambda s: ImageFont.truetype(S.FONT, int(s * U)) if S.FONT else ImageFont.load_default(int(s * U))); read = lambda d, f: cv2.imread(f"{d}/{int(f):04d}.png")
-LAYERS = dict(ice=(30, 2.6), clay=(96, 2.5), powder=(72, 2.8))             # the first frame each layer shows, and for how many seconds
-PARTS = [("filmed", 2.2), ("film", S.LAST / fps), ("track", 2.9), *[(k, v[1]) for k, v in LAYERS.items()], ("card", 2.6)]; STARTS = np.cumsum([0] + [p[1] for p in PARTS]); TOTAL = int(round(STARTS[-1] * fps))
+LAYERS = dict(ice=(30, 2.9), clay=(96, 2.5), powder=(72, 2.8))             # the first frame each layer shows, and for how many seconds
+PARTS = [("filmed", 2.2), ("film", S.LAST / fps), ("track", 2.9), *[(k, v[1]) for k, v in LAYERS.items()], ("card", 3.2)]; STARTS = np.cumsum([0] + [p[1] for p in PARTS]); TOTAL = int(round(STARTS[-1] * fps))
 
 
 def layer(name, f):

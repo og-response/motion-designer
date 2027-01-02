@@ -877,7 +877,7 @@ print(json.dumps(dict(still=float(np.abs(x[:first - 1] - d["com"]).max()), fast=
         self.code(GIANT_TAKE)
         for step in (["solve"], ["move"], ["look", "10,56"]):
             run("bash", self.folder / "film.sh", *step)
-        before, after = json.loads(self.code("""import cv2, json, numpy as np, comp; comp.S.SHAKE = 0
+        before, after = json.loads(self.code("""import comp, cv2, json, numpy as np; comp.S.SHAKE = 0
 print(json.dumps([float(np.abs(comp.frame(f).astype(float) - cv2.imread(f"plate/{f:04d}.png")).mean()) for f in (10, 56)]))"""))
         self.assertLess(before, 1.5, "before the first blow the clip is as it was")
         self.assertGreater(after, 4, "then the ice is open")

@@ -2,7 +2,7 @@
 
 The user has a clip of a quiet place: a frozen lake, a square, a field. The ground cracks, a claw comes through, and a beast climbs out towards the camera. The kit solves the camera in 3D from the picture alone, breaks the ground into solid blocks, moves the beast, lets it throw them, blows the snow, and lights it all with the light of the clip. One shot, as long as the clip: 5 to 8 seconds.
 
-Needs Blender 5, ffmpeg, Python with numpy, opencv, scipy and pillow, and a graphics card: about 4 s a frame on an RTX 5070 Ti.
+Needs Blender 5, ffmpeg, Python with numpy, opencv, scipy and pillow, and a graphics card: about 4 s a frame on an RTX 5070 Ti and 4 GB of its memory. If something else holds the card, `CPU=1` before a command keeps off it: the same picture, some thirty times slower. A render that stopped goes on with `film.sh render 140 156`.
 
 **The clip to ask for**: 5 to 10 s, the camera moves sideways by a few metres (a walk, not a turn on the spot: without a real step there is no depth to solve), flat ground with some pattern in front, sun or even light, nobody between the camera and the place where it happens, no zoom.
 
